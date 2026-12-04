@@ -136,9 +136,11 @@ UI.showTitle = function (hasSave) {
   const m = $('titleMenu');
   m.innerHTML = (hasSave ? `<button class="btn" id="tCont">Пробудитися знову</button>` : '') +
     `<button class="btn" id="tNew">${hasSave ? 'Нова гра' : 'Пробудитися'}</button>` +
+    `<button class="btn" id="tIntro">Передісторія <small>фільм</small></button>` +
     `<button class="btn" id="tKeys">Керування</button><button class="btn" id="tSet">Налаштування</button>`;
   on('tCont', () => G.start(false));
-  on('tNew', () => { if (hasSave) { UI.confirmNew(); } else G.start(true); });
+  on('tNew', () => { if (hasSave) { UI.confirmNew(); } else Intro.play(() => G.start(true)); });
+  on('tIntro', () => Intro.play(() => { const b = $('tIntro'); b && b.focus({ preventScroll: true }); }));
   on('tKeys', () => UI.openControls(() => UI.close()));
   on('tSet', () => UI.openSettings(() => UI.close()));
   ($('tCont') || $('tNew')).focus({ preventScroll: true });
@@ -146,7 +148,7 @@ UI.showTitle = function (hasSave) {
 UI.confirmNew = function () {
   UI.open(`<h2>Почати спочатку?</h2><div class="sub">Увесь попіл, рівні й переможені боси зникнуть.</div>
   <div class="row"><button class="btn" id="cY">Так, згаснути назавжди</button><button class="btn" id="cN">Ні</button></div>`, () => {
-    on('cY', () => { UI.close(); G.start(true); }); on('cN', () => UI.close());
+    on('cY', () => { UI.close(); Intro.play(() => G.start(true)); }); on('cN', () => UI.close());
   });
 };
 
@@ -191,6 +193,7 @@ UI.openPause = function () {
     <button class="btn" id="pJrn">Журнал <small>I · M</small></button>
     <button class="btn" id="pSave">Зберегти гру</button>
     <button class="btn" id="pMsg">Залишити напис <small>T</small></button>
+    <button class="btn" id="pIntro">Передісторія <small>фільм</small></button>
     <button class="btn" id="pKeys">Керування</button>
     <button class="btn" id="pSet">Налаштування</button>
     <button class="btn" id="pQuit">До головного меню</button>`, () => {
@@ -198,6 +201,7 @@ UI.openPause = function () {
     on('pJrn', () => UI.openJournal('gear', () => UI.openPause()));
     on('pSave', () => { G.save(); $('pSave').innerHTML = 'Збережено ✓ <small>' + new Date().toLocaleTimeString('uk-UA', { hour: '2-digit', minute: '2-digit' }) + '</small>'; });
     on('pMsg', () => UI.openComposer());
+    on('pIntro', () => UI.watchIntro(() => UI.openPause()));
     on('pKeys', () => UI.openControls(() => UI.openPause()));
     on('pSet', () => UI.openSettings(() => UI.openPause()));
     on('pQuit', () => { UI.close(); G.save(); location.reload(); });
@@ -261,3 +265,6 @@ UI.openVictory = function () {
     on('vStay', () => { UI.close(); G.paused = false; });
   });
 };
+
+// replay the prologue from inside the game, then return to where we were
+UI.watchIntro = function (back) { UI.close(); G.paused = true; Intro.play(() => { if (back) back(); else G.paused = false; }); };

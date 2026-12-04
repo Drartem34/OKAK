@@ -643,7 +643,12 @@ function makeNPC(id) {
   const rig = d.knight ? buildKnight({ metal: hex(0x7a7468), dark: hex(0x3a362e), cloth: hex(0x8a6a2a), eye: [1, .8, .4], blade: hex(0x9a948a), shield: hex(0x4a4036), gold: hex(0xb8963c) }) : buildFolk(d.look);
   if (d.knight) rig.blade.hidden = true;
   const n = Object.assign({ id, rig, y: 0, talked: false }, d);
-  n.y = World.groundY(n.x, n.z);
+  n.y = World.groundY(n.x, n.z); n.face0 = n.face;
+  if (id === 'hnat') { // the anvil and hearth stay put, whichever way the smith looks
+    n.anvil = [n.x + Math.sin(n.face0) * .95, n.z + Math.cos(n.face0) * .95];
+    n.hearth = [n.x - Math.cos(n.face0) * 1.8, n.z + Math.sin(n.face0) * 1.8];
+    if (!World.colliders.some(c => c.tag === 'anvil')) { World.addCircle(n.anvil[0], n.anvil[1], .45, 'anvil'); World.addCircle(n.hearth[0], n.hearth[1], .75, 'hearth'); }
+  }
   return n;
 }
 NPC.init = function () { for (const id in NPC_DEFS) NPC[id] = makeNPC(id); };
@@ -655,11 +660,12 @@ NPC.update = function (dt) {
     if (Math.abs(n.x - P.x) > 40 || Math.abs(n.z - P.z) > 40) continue;
     const d = dist2(P.x, P.z, n.x, n.z);
     if (d < 6 && n.pose !== 'slump') n.face = angLerp(n.face, Math.atan2(P.x - n.x, P.z - n.z), Math.min(1, dt * 3));
+    else n.face = angLerp(n.face, n.face0, Math.min(1, dt * 2));
     let pose;
     if (n.pose === 'sitCross') pose = samplePose(CLIPS.sitCross, 0);
     else if (n.pose === 'slump') pose = samplePose(CLIPS.slump, 0);
     else pose = locoPose(0, 0, {}, G.time * .7 + n.x);
-    if (n.id === 'hnat' && d > 4) { const k = (G.time * 1.3) % 1; pose = blendPose(pose, samplePose(CLIPS.eOverhead || CLIPS.slash1, k), .8); if (Math.abs(k - .62) < dt * 1.3 && d < 26) { SFX.anvil(d); FX.sparks(n.x + Math.sin(n.face) * .9, n.y + .9, n.z + Math.cos(n.face) * .9, 8, [1, .7, .3]); } }
+    if (n.id === 'hnat' && d >= 6 && Math.abs(wrapAng(n.face - n.face0)) < .3) { const k = (G.time * 1.3) % 1; pose = blendPose(pose, samplePose(CLIPS.eOverhead || CLIPS.slash1, k), .8); if (Math.abs(k - .62) < dt * 1.3 && d < 26) { SFX.anvil(d); FX.sparks(n.anvil[0], n.y + .9, n.anvil[1], 8, [1, .7, .3]); } }
     n.rig.setPose(pose);
     n.rig.compute(n.x, n.y, n.z, n.face, 1);
   }
@@ -671,12 +677,12 @@ NPC.draw = function () {
     n.rig.submit(null, 0, -1, true, 0);
     if (n.id === 'khryp') { const l = n.rig.jointPos('haL', 0, -.2, 0); R.light(l[0], l[1], l[2], 6, 1, .7, .35, 1 + Math.sin(G.time * 9) * .08); }
     if (n.id === 'hnat') { // anvil & hearth
-      const ax = n.x + Math.sin(n.face) * .95, az = n.z + Math.cos(n.face) * .95, ay = World.groundY(ax, az);
-      R.dynPrim(PRIM.box, ax, ay + .3, az, 0, n.face, 0, .3, .6, .3, hex(0x2a2a2e), MAT.METAL, 0);
-      R.dynPrim(PRIM.box, ax, ay + .68, az, 0, n.face, 0, .44, .16, .8, hex(0x3a3a40), MAT.METAL, 0);
-      const hx = n.x - Math.cos(n.face) * 1.8, hz = n.z + Math.sin(n.face) * 1.8, hy = World.groundY(hx, hz);
-      R.dynPrim(PRIM.box, hx, hy + .45, hz, 0, n.face, 0, 1.2, .9, 1, hex(0x4a4440), MAT.STONE, 0);
-      R.dynPrim(PRIM.cone4, hx, hy + .9, hz, 0, G.time * 4, 0, .5, .5 + Math.sin(G.time * 11) * .08, .5, [1, .5, .15], MAT.FIRE, 2.6);
+      const [ax, az] = n.anvil, ay = World.groundY(ax, az), f0 = n.face0;
+      R.dynPrim(PRIM.box, ax, ay + .3, az, 0, f0, 0, .3, .6, .3, hex(0x2a2a2e), MAT.METAL, 0);
+      R.dynPrim(PRIM.box, ax, ay + .68, az, 0, f0, 0, .44, .16, .8, hex(0x3a3a40), MAT.METAL, 0);
+      const [hx, hz] = n.hearth, hy = World.groundY(hx, hz);
+      R.dynPrim(PRIM.box, hx, hy + .45, hz, 0, f0, 0, 1.2, .9, 1, hex(0x4a4440), MAT.STONE, 0);
+      R.dynPrim(PRIM.cone4, hx, hy + .9, hz, 0, f0 + Math.sin(G.time * 3) * .2, 0, .5, .5 + Math.sin(G.time * 11) * .08, .5, [1, .5, .15], MAT.FIRE, 2.6);
       R.light(hx, hy + 1.4, hz, 8, 1, .5, .18, 1.2 + Math.sin(G.time * 13) * .1);
       if (Math.random() < .4) FX.ember(hx + rnd(-.3, .3), hy + 1, hz + rnd(-.3, .3));
     }
@@ -894,7 +900,7 @@ const Dread = { moonT: 240, blood: 0, riseT: 0, crows: [], eyes: [], hbT: 0, whT
 Dread.calcTier = function () { const t = ['warden', 'necro', 'karon'].filter(b => G.bossesDown.has(b)).length; G.tier = t; return t; };
 Dread.init = function () {
   Dread.crows = [];
-  const spots = [[-42, 24], [-27, 44], [-55, 36], [-16, 22], [-8, 5], [30, 31], [-49, 80.5], [-60, 90], [42, 95], [-70, 79]];
+  const spots = [[-42, 24], [-23.5, 45.5], [-55, 36], [-16, 22], [-8, 5], [30, 31], [-49, 80.5], [-60, 90], [42, 95], [-70, 79]];
   for (const [x, z] of spots) for (let k = 0; k < 3; k++) Dread.crows.push({ hx: x + rnd(-1.5, 1.5), hz: z + rnd(-1.5, 1.5), x: 0, y: 0, z: 0, fly: 0, vx: 0, vy: 0, vz: 0, back: 0 });
   for (const c of Dread.crows) { c.x = c.hx; c.z = c.hz; c.y = World.groundY(c.x, c.z) + .1; }
 };
@@ -982,13 +988,13 @@ const RUNE_ITEMS = [
   { id: 'r_split', x: -62, z: 62, kind: 'rune', code: 'm:split' },
   { id: 'r_storm', x: 72, z: 31, kind: 'rune', code: 'e:storm' },
   { id: 'r_soul', x: 66, z: 39, kind: 'rune', code: 'e:soul' },
-  { id: 'r_hex', x: 33.5, z: 25.5, kind: 'rune', code: 'm:hex' },
+  { id: 'r_hex', x: 27, z: 25, kind: 'rune', code: 'm:hex' },
   { id: 'r_rift', x: 12.5, z: -59.5, kind: 'rune', code: 'f:rift' },
-  { id: 'r_void', x: -14, z: -60, kind: 'rune', code: 'e:void' },
-  { id: 'r_swarm', x: -70, z: 90, kind: 'rune', code: 'f:swarm' },
+  { id: 'r_void', x: -14, z: -58.5, kind: 'rune', code: 'e:void' },
+  { id: 'r_swarm', x: -70, z: 90.8, kind: 'rune', code: 'f:swarm' },
   { id: 'r_rot', x: -66, z: 77.5, kind: 'rune', code: 'e:rot' },
-  { id: 's_void', x: 0, z: -57, kind: 'scroll', spell: 'void' },
-  { id: 'm_iron1', x: 28, z: 96, kind: 'mats', mats: { iron: 3 } },
+  { id: 's_void', x: 0.4, z: -60, kind: 'scroll', spell: 'void' },
+  { id: 'm_iron1', x: 29.4, z: 97.1, kind: 'mats', mats: { iron: 3 } },
   { id: 'm_bone1', x: -58, z: 80, kind: 'mats', mats: { bone: 4 } },
   { id: 'm_obs1', x: 14, z: -82, kind: 'mats', mats: { obsidian: 2 } },
   { id: 'm_silver1', x: 61, z: 5, kind: 'mats', mats: { silver: 2 } },

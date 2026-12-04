@@ -485,6 +485,7 @@ G.frame = function (now) {
   let dt = Math.min(.05, (now - _last) / 1000); _last = now;
   G.rt += dt;
   G.fps = lerp(G.fps, 1 / Math.max(dt, .001), .05);
+  if (Intro.on) return; // the prologue owns the screen
   if (!G.paused) {
     if (G.hitstop > 0) { G.hitstop -= dt; dt *= .08; }
     G.time += dt;

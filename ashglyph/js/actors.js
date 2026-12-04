@@ -878,9 +878,9 @@ const SPAWNS = [
   // forest gibbets and the old road
   ['skeleton', -41, 26, 'd'], ['skeleton', -26, 46, 'd'], ['skeleton', -54, 38, 'd'], ['skeleton', -17, 24, 'd'],
   // temple archers and the dead at the threshold
-  ['skelArcher', -8, -44], ['skelArcher', 8, -58], ['skeleton', -6, -20, 'd'], ['skeleton', 6, -22, 'd'],
+  ['skelArcher', -8, -44], ['skelArcher', 8, -58], ['skeleton', -7.1, -20.6, 'd'], ['skeleton', 6, -22, 'd'],
   // rabbits... and things that look like rabbits
-  ['rabbit', 9, 79], ['rabbit', -9, 86], ['rabbit', 14, 99], ['rabbit', -7, 104], ['rabbit', 22, 84], ['rabbit', -20, 42], ['rabbit', -50, 62],
+  ['rabbit', 9, 79], ['rabbit', -9, 86], ['rabbit', 14.7, 99.1], ['rabbit', -7, 104], ['rabbit', 22, 84], ['rabbit', -20, 42], ['rabbit', -50, 62],
   ['rabbit', 30, 42], ['rabbit', 31, 95], ['rabbit', 47, 84], ['rabbit', -12, 96], ['rabbit', 18, 60],
-  ['mimic', 13, 73], ['mimic', -44, 70], ['mimic', -46, 55], ['mimic', 63, 41], ['mimic', 42, 104], ['mimic', -20, 12],
+  ['mimic', 13, 73], ['mimic', -43.1, 70.4], ['mimic', -46, 55], ['mimic', 63, 41], ['mimic', 42, 104], ['mimic', -20, 12],
 ];

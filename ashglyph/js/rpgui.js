@@ -199,9 +199,9 @@ UI.jt_quests = function () {
 UI.jb_quests = function (el) { el.querySelectorAll('[data-q]').forEach(b => b.onclick = () => { if (!Q.active(b.dataset.q)) return; SFX.ui(); Q.track = b.dataset.q; RUI.qh = null; UI.openJournal('quests', RUI.jBack); }); };
 UI.jt_lore = function () {
   const got = LORE.filter(l => Lore.got.has(l.id));
-  return `<div class="sub">Знайдено ${got.length} з ${LORE.length}. Записки лежать біля мертвих.</div>` + (got.length ? `<div class="ilist">${got.map(l => `<button class="irow" data-lore="${l.id}"><i>≡</i>${escapeHTML(l.title)}</button>`).join('')}</div>` : '');
+  return `<div class="sub">Знайдено ${got.length} з ${LORE.length}. Записки лежать біля мертвих.</div><button class="irow" id="lIntro"><i>▶</i><span>Передісторія <small>фільм про те, як згас місяць</small></span></button>` + (got.length ? `<div class="ilist">${got.map(l => `<button class="irow" data-lore="${l.id}"><i>≡</i>${escapeHTML(l.title)}</button>`).join('')}</div>` : '');
 };
-UI.jb_lore = function (el) { el.querySelectorAll('[data-lore]').forEach(b => b.onclick = () => { SFX.ui(); UI.openLore(LORE.find(l => l.id === b.dataset.lore), () => UI.openJournal('lore', RUI.jBack)); }); };
+UI.jb_lore = function (el) { on('lIntro', () => UI.watchIntro(() => UI.openJournal('lore', RUI.jBack))); el.querySelectorAll('[data-lore]').forEach(b => b.onclick = () => { SFX.ui(); UI.openLore(LORE.find(l => l.id === b.dataset.lore), () => UI.openJournal('lore', RUI.jBack)); }); };
 
 UI.openLore = function (l, back) {
   G.paused = true;

@@ -92,6 +92,13 @@ body.touch #minimap{display:none}
 .npcname{position:absolute;transform:translate(-50%,-100%);font-size:11px;color:#e8d8b0;text-shadow:0 0 6px #000;white-space:nowrap}
 .slot.quick .k{color:var(--gold)}
 .slot.quick .c{color:var(--ink)}
+/* ---------- prologue ---------- */
+#intro{position:fixed;inset:0;z-index:30;background:#000}
+#introCv{width:100%;height:100%;display:block}
+#introSkip{position:absolute;right:max(16px,env(safe-area-inset-right));top:max(14px,env(safe-area-inset-top));padding:9px 14px;min-height:42px;background:rgba(0,0,0,.45);border:1px solid var(--line);color:var(--dim);cursor:pointer;font-size:13px}
+#introSkip small{margin-left:8px;font-size:10px;opacity:.7}
+#introSkip:hover,#introSkip:focus-visible{color:var(--ink);border-color:var(--ember);outline:none}
+@media (hover:none){#introSkip small{display:none}}
 /* ---------- journal, dialogue, crafting ---------- */
 #menu{background:rgba(0,0,0,.42)}
 .panel.wide{width:min(880px,96vw);max-height:92vh;padding:18px 22px;background:rgba(7,7,11,.95)}
@@ -287,6 +294,7 @@ body.touch #net{top:calc(max(14px,env(safe-area-inset-top)) + 4px);right:80px}
   </div>
 </div>
 
+<div id="intro" class="hide"><canvas id="introCv"></canvas><button id="introSkip">Пропустити ›<small>Esc</small></button></div>
 <div id="menu" class="screen hide"><div class="panel" id="menuPanel"></div></div>
 
 <script src="js/core.js"></script>
@@ -297,6 +305,7 @@ body.touch #net{top:calc(max(14px,env(safe-area-inset-top)) + 4px);right:80px}
 <script src="js/actors.js"></script>
 <script src="js/combat.js"></script>
 <script src="js/ui.js"></script>
+<script src="js/intro.js"></script>
 <script src="js/rpg.js"></script>
 <script src="js/rpgui.js"></script>
 <script src="js/net.js"></script>
