@@ -7,6 +7,7 @@ const G = {
   player: null, enemies: [], notes: [], stains: [], localNotes: [], litAltars: new Set(['a0']),
   picked: new Set(), bossesDown: new Set(), gateOpen: false, inArena: false, boss: null, bossActive: false,
   ngPlus: 0, kills: 0, deaths: 0, myStain: null, region: null, touch: false, showFps: false, zoom: 15,
+  allies: [], drops: [], tier: 0, dt: 0, incense: 0, saveT: 0, autoT: 40, bloodK: 0, bloodPrev: 0,
 };
 const Input = {
   keys: {}, ax: 0, ay: 0, sprint: false, block: false, heavyHeld: false, buf: {}, mouseAim: false, aimPt: null, mx: 0, my: 0, stick: null,
@@ -22,7 +23,7 @@ const lsSet = (k, v) => { try { localStorage.setItem(k, JSON.stringify(v)); } ca
 G.boot = async function () {
   G.touch = matchMedia('(pointer: coarse)').matches || 'ontouchstart' in window;
   const prefs = lsGet(PREF_KEY) || {};
-  R.density = prefs.density ?? (G.touch ? 0 : 1);
+  R.density = prefs.dv === 2 && prefs.density != null ? prefs.density : (G.touch ? 0 : 1);
   R.shadowsOn = prefs.shadows ?? true;
   R.shadowSize = G.touch ? 1024 : 2048;
   SFX.vol = prefs.vol ?? .8; SFX.musicVol = prefs.music ?? .55; G.showFps = !!prefs.fps;
@@ -38,7 +39,9 @@ G.boot = async function () {
   catch (e) { $('titleMenu').innerHTML = `<div class="err">Цей браузер не підтримує WebGL2, тож світ рун не може постати. Спробуй Chrome, Edge, Firefox або Safari 16+.</div>`; return; }
   await new Promise(r => setTimeout(r, 30));
   World.build();
+  RPG.init();
   G.player = new Player();
+  Inv.recompute(); Inv.applySlots();
   const a0 = World.altars[0];
   G.player.x = a0.x; G.player.z = a0.z + 2; G.player.face = Math.PI;
   G.player.setState('rest');
@@ -51,12 +54,13 @@ G.boot = async function () {
   requestAnimationFrame(G.frame);
 };
 
-G.savePrefs = function () { lsSet(PREF_KEY, { density: R.density, shadows: R.shadowsOn, vol: SFX.vol, music: SFX.musicVol, fps: G.showFps }); };
+G.savePrefs = function () { lsSet(PREF_KEY, { dv: 2, density: R.density, shadows: R.shadowsOn, vol: SFX.vol, music: SFX.musicVol, fps: G.showFps }); };
 
 G.spawnEnemies = function () {
-  G.enemies = [];
-  for (const [t, x, z] of SPAWNS) G.enemies.push(new Enemy(t, x, z));
+  G.enemies = []; G.allies = []; Dread.calcTier();
+  for (const [t, x, z, f] of SPAWNS) G.enemies.push(new Enemy(t, x, z, { dormant: f === 'd' }));
   if (!G.bossesDown.has('warden')) G.enemies.push(new Enemy('warden', 0, -46, { face: 0 }));
+  if (!G.bossesDown.has('necro')) G.enemies.push(new Enemy('necro', -60, 85, { face: Math.PI / 2 }));
   if (!G.bossesDown.has('karon')) G.enemies.push(new Enemy('karon', CRATER.x, CRATER.z - 4, { face: 0 }));
   G.boss = null; G.bossActive = false;
   Spells.reset();
@@ -68,10 +72,11 @@ G.saveData = function () {
   return {
     v: 1, stats: P.stats, ash: P.ash, shards: P.shards, weaponLvl: P.weaponLvl, maxFlasks: P.maxFlasks, altar: P.altar,
     lit: [...G.litAltars], items: [...G.picked], bosses: [...G.bossesDown], ng: G.ngPlus, kills: G.kills, deaths: G.deaths,
-    stain: G.myStain, notes: G.localNotes, ts: Date.now(),
+    stain: G.myStain, notes: G.localNotes, ts: Date.now(), rpg: RPG.serialize(),
   };
 };
-G.save = function () { if (!G.started) return; const d = G.saveData(); lsSet(SAVE_KEY, d); NET.cloudSave(d); };
+G.save = function () { if (!G.started) return; const d = G.saveData(); lsSet(SAVE_KEY, d); NET.cloudSave(d); G.saveT = 0; G.autoT = 40; UI.saved(); };
+G.saveSoon = function () { if (G.started) G.saveT = G.saveT > 0 ? Math.min(G.saveT, 1.5) : 1.5; };
 G.applySave = function (s) {
   const P = G.player;
   P.stats = Object.assign({ vit: 1, end: 1, str: 1, int: 1 }, s.stats || {});
@@ -79,6 +84,7 @@ G.applySave = function (s) {
   G.litAltars = new Set(s.lit || ['a0']); G.picked = new Set(s.items || []); G.bossesDown = new Set(s.bosses || []);
   G.ngPlus = s.ng || 0; G.kills = s.kills || 0; G.deaths = s.deaths || 0; G.myStain = s.stain || null; G.localNotes = s.notes || [];
   G.gateOpen = G.bossesDown.has('karon');
+  RPG.load(s.rpg);
   P.recalc(); P.fullRestore();
 };
 G.onCloudReady = async function () {
@@ -103,6 +109,7 @@ G.start = function (fresh) {
   G.rebuildShared();
   setTimeout(() => UI.region(World.regionAt(G.player.x, G.player.z) || REGIONS[0]), 600);
   if (fresh) setTimeout(() => UI.toast(G.touch ? 'Вівтар поруч: торкнись E, щоб відпочити' : 'Підійди до вівтаря й натисни E. Esc — керування'), 3500);
+  if (fresh) setTimeout(() => UI.hint('start', 'Неподалік сидить сліпа Ілеана. Поговори з нею (E). Журнал і карта — I та M' + (G.touch ? ' (кнопка ▤).' : '.')), 7000);
   G.save();
 };
 G.placeAtAltar = function (a) {
@@ -113,11 +120,12 @@ G.placeAtAltar = function (a) {
 
 // ---------------- events ----------------
 G.alertNearby = function (e) {
-  for (const o of G.enemies) if (!o.dead && !o.aggro && !o.boss && o !== e && dist2(o.x, o.z, e.x, e.z) < 7) { o.aggro = true; o.setState('chase'); }
+  for (const o of G.enemies) if (!o.dead && !o.aggro && !o.boss && o !== e && o.state === 'idle' && !o.def.critter && !o.disguised && dist2(o.x, o.z, e.x, e.z) < 7) { o.aggro = true; o.setState('chase'); }
 };
 G.bossCanWake = function (e) {
   if (e.type === 'warden') return dist2(G.player.x, G.player.z, e.hx, e.hz) < 13;
   if (e.type === 'karon') return G.inArena;
+  if (e.type === 'necro') return dist2(G.player.x, G.player.z, e.hx, e.hz) < 11;
   return false;
 };
 G.onBossWake = function (e) {
@@ -128,8 +136,11 @@ G.onBossWake = function (e) {
 };
 G.onBossReset = function (e) { if (G.boss === e) { G.bossActive = false; SFX.bossMusic(false); e.hp = e.maxHp; e.phase2 = false; e.roared = false; } };
 G.onBossDefeated = function (e) {
+  const tier0 = G.tier;
   G.bossesDown.add(e.type); G.bossActive = false; SFX.bossMusic(false);
-  SFX.victory(); UI.banner(e.type === 'karon' ? 'ПОЖИРАЧА ПОВАЛЕНО' : 'ВОРОГА ПОВАЛЕНО', 'good');
+  SFX.victory(); UI.banner(e.type === 'karon' ? 'ПОЖИРАЧА ПОВАЛЕНО' : e.type === 'necro' ? 'СЕСТРУ УПОКОЄНО' : 'ВОРОГА ПОВАЛЕНО', 'good');
+  if (e.type === 'necro') { for (const o of G.enemies) if (o.summoned && !o.dead) Combat.kill(o, G.player); setTimeout(() => UI.toast('Кістки на пагорбі нарешті затихли'), 3800); }
+  if (Dread.calcTier() > tier0 && e.type !== 'karon') setTimeout(() => { UI.banner('СВІТ ТЕМНІШАЄ', 'bad'); UI.toast(`Рівень загрози ${G.tier}: вороги сильніші, а кривавий місяць сходить над королівством`); SFX.bloodMoon(); }, 6500);
   NET.event('boss', { n: e.type }); NET.markBoss(e.type);
   if (e.type === 'warden') { G.player.shards += 2; setTimeout(() => UI.toast('Печать на Рунічній Завісі тріснула. Шлях до кратера відкрито'), 3800); }
   if (e.type === 'karon') { G.gateOpen = true; R.env.moonCol = [.75, .7, .8]; setTimeout(() => { G.paused = true; UI.openVictory(); }, 6500); }
@@ -145,6 +156,7 @@ G.onPlayerDeath = function (cause) {
   const P = G.player;
   G.myStain = P.ash > 0 ? { x: P.x, z: P.z, ash: P.ash } : null;
   P.ash = 0;
+  for (const a of G.allies) a.life = 0;
   NET.setStain(P.x, P.z, cause); NET.event('died', {});
   setTimeout(() => UI.died(true, cause ? `${cause}` : ''), 1400);
   setTimeout(() => {
@@ -216,7 +228,9 @@ G.interactTarget = function () {
   const P = G.player;
   if (!['move', 'block'].includes(P.state)) return null;
   for (const a of World.altars) if (dist2(P.x, P.z, a.x, a.z) < 2.8) return { kind: 'altar', a, label: G.litAltars.has(a.id) ? 'Відпочити біля вівтаря' : 'Запалити вівтар' };
-  for (const it of World.items) if (!G.picked.has(it.id) && dist2(P.x, P.z, it.x, it.z) < 1.8) return { kind: 'item', it, label: 'Підняти' };
+  const npc = NPC.near(P); if (npc) return { kind: 'npc', n: npc, label: `Говорити: ${npc.name}` };
+  const lore = Lore.near(P); if (lore) return { kind: 'lore', l: lore, label: 'Підняти записку' };
+  for (const it of World.items) if (!G.picked.has(it.id) && dist2(P.x, P.z, it.x, it.z) < 1.8) return { kind: 'item', it, label: it.kind === 'rune' ? 'Підняти руну' : it.kind === 'scroll' ? 'Підняти сувій' : 'Підняти' };
   if (dist2(P.x, P.z, FOG_GATE.x, FOG_GATE.z) < 3.2 && !G.inArena && !G.bossesDown.has('karon') && P.z > FOG_GATE.z) return { kind: 'gate', label: G.bossesDown.has('warden') ? 'Пройти крізь Рунічну Завісу' : 'Завіса скріплена печаттю Стража' };
   for (const n of G.notes) if (dist2(P.x, P.z, n.x, n.z) < 1.6) return { kind: 'note', n, label: 'Прочитати напис' };
   for (const s of G.stains) if (dist2(P.x, P.z, s.x, s.z) < 1.4) return { kind: 'stain', s, label: 'Торкнутися сліду загиблого' };
@@ -226,11 +240,16 @@ G.interact = function () {
   const t = G.interactTarget(); if (!t) return;
   const P = G.player;
   if (t.kind === 'altar') G.restAt(t.a);
+  else if (t.kind === 'npc') NPC.talk(t.n);
+  else if (t.kind === 'lore') Lore.take(t.l);
   else if (t.kind === 'item') {
     G.picked.add(t.it.id); SFX.pickup();
     if (t.it.kind === 'shard') { P.shards++; UI.banner('РУНІЧНИЙ УЛАМОК', 'good'); UI.toast('Загартуй клинок біля вівтаря'); }
     if (t.it.kind === 'flask') { P.maxFlasks = Math.min(7, P.maxFlasks + 1); P.flasks++; UI.banner('ОСКОЛОК СЯЙВА', 'good'); UI.toast('Флакон Сяйва: +1 заряд'); }
     if (t.it.kind === 'ash') { P.ash += 600; UI.ashGain(600); UI.toast('Жменя давнього попелу'); }
+    if (t.it.kind === 'rune') Inv.learn(t.it.code);
+    if (t.it.kind === 'scroll') { Inv.canon.add(t.it.spell); const sp = Inv.spellById(t.it.spell); UI.banner('СУВІЙ: ' + sp.name.toUpperCase(), 'good'); if (!Inv.slots.includes(t.it.spell)) { const i = Inv.slots.indexOf(null); if (i >= 0) { Inv.slots[i] = t.it.spell; Inv.applySlots(); } } UI.hint('scroll', 'Нові чари можна поставити в слот у журналі (I → «Чари»).'); }
+    if (t.it.kind === 'mats') for (const [k, n] of Object.entries(t.it.mats)) Inv.addMat(k, n);
     FX.heal(P); G.save();
   } else if (t.kind === 'gate') {
     if (!G.bossesDown.has('warden')) { UI.toast('Здолай Безликого Стража в Руїнах Храму'); SFX.deny(); return; }
@@ -252,7 +271,7 @@ G.toggleLock = function () {
   let best = null, bs = 1e9;
   const ref = Input.mouseAim && Input.aimPt ? Input.aimPt : [P.x + Math.sin(P.face) * 4, 0, P.z + Math.cos(P.face) * 4];
   for (const e of G.enemies) {
-    if (e.dead) continue;
+    if (e.dead || e.phased || e.def.critter || e.disguised) continue;
     const d = dist2(P.x, P.z, e.x, e.z); if (d > 18) continue;
     const s = dist2(ref[0], ref[2], e.x, e.z) + d * .3;
     if (s < bs) { bs = s; best = e; }
@@ -271,6 +290,7 @@ G.bindInput = function () {
   window.addEventListener('keydown', (e) => {
     if (e.target && (e.target.tagName === 'SELECT' || e.target.tagName === 'INPUT')) return;
     if (e.code === 'Tab' || e.code === 'Space') e.preventDefault();
+    if (G.started && UI.jrnOpen && (e.code === 'KeyI' || e.code === 'KeyM')) { const b = RUI.jBack; if (b) b(); else { UI.close(); G.paused = false; } return; }
     if (e.code === 'Escape') {
       if (!G.started) return;
       if (G.menuOpen) { if (G.player.state === 'rest') { UI.close(); G.leaveAltar(); } else { UI.close(); G.paused = false; } }
@@ -289,6 +309,9 @@ G.bindInput = function () {
       case 'Tab': case 'KeyQ': G.toggleLock(); break;
       case 'KeyT': if (G.player.state === 'move') UI.openComposer(); break;
       case 'KeyJ': Input.press('attack'); break;
+      case 'KeyC': Input.press('quick'); break;
+      case 'KeyI': if (G.player.state !== 'dead') UI.openJournal('gear'); break;
+      case 'KeyM': if (G.player.state !== 'dead') UI.openJournal('map'); break;
       case 'KeyK': Input.block = true; break;
       case 'Digit1': case 'Digit2': case 'Digit3': case 'Digit4': Input.press('spell' + (+e.code.slice(5) - 1)); break;
     }
@@ -337,6 +360,7 @@ G.bindInput = function () {
       else if (a === 'heavy') { Input.press('heavy'); Input.heavyHeld = true; }
       else if (a === 'interact') G.interact();
       else if (a === 'lock') G.toggleLock();
+      else if (a === 'journal') { if (G.player.state !== 'dead') UI.openJournal('map'); }
       else Input.press(a);
     });
     const up = () => { b.classList.remove('on'); if (a === 'block') Input.block = false; if (a === 'heavy') Input.heavyHeld = false; };
@@ -382,6 +406,22 @@ G.drawWorldFx = function () {
     const c = f[3] === 0 ? [.95, .95, .9] : f[3] === 1 ? [1, .45, .15] : [.75, .8, 1];
     R.point(f[0], f[1], f[2], c[0] * .8, c[1] * .8, c[2] * .8, f[3] === 0 ? .25 : .6, 1, MAT.SYM, symCode(f[3] === 1 ? 'ø' : (hash2(f[0] * 10 | 0, f[2] * 10 | 0) > .5 ? 'o' : '*')));
   }
+  // wind-blown leaves, petals and ash, carried by the same wind as the grass
+  const wd = R.windDir, wk = R.wind || 1;
+  const gp = R.gustAt(P.x, P.z, t);
+  if (SFX.windGain && (G.windT = (G.windT || 0) + 1) % 6 === 0) {
+    const now = SFX.ctx.currentTime;
+    SFX.windGain.gain.setTargetAtTime(.025 + .055 * wk * gp, now, .4);
+    SFX.windFilter.Q.setTargetAtTime(.7 + gp * 1.5, now, .5);
+  }
+  if (Math.random() < (.25 + gp * .9) * wk) {
+    const x = cx + rnd(-24, 24) - wd[0] * 12, z = cz + rnd(-20, 20) - wd[1] * 12;
+    const forest = dist2(x, z, -40, 38) < 42, crater = dist2(x, z, CRATER.x, CRATER.z) < 32;
+    const gy = World.groundY(x, z), v = rnd(2.4, 5) * wk;
+    const col = crater ? [.55, .5, .46] : forest ? (Math.random() < .7 ? [.9, .32, .15] : [.7, .2, .12]) : (Math.random() < .6 ? [.45, .7, .55] : [.85, .85, .78]);
+    FX.add({ x, y: gy + rnd(.4, 4.5), z, vx: wd[0] * v, vz: wd[1] * v, life: rnd(3, 5.5), col, emis: .25, mat: MAT.SYM,
+      glyph: symCode('~'), leaf: [symCode('~'), crater ? symCode('·') : 1 * 32 + 5, 1 * 32 + 7], ph: rnd(0, 10) });
+  }
   // fireflies / ash motes around the camera
   G.motes = G.motes || [];
   while (G.motes.length < 70) G.motes.push({ x: cx + rnd(-25, 25), z: cz + rnd(-25, 25), y: rnd(.3, 3), ph: rnd(0, 10), k: Math.random() });
@@ -398,7 +438,7 @@ G.drawWorldFx = function () {
   for (const it of World.items) {
     if (G.picked.has(it.id) || !near(it.x, it.z, 30)) continue;
     const y = World.groundY(it.x, it.z) + .9 + Math.sin(t * 2 + it.x) * .15;
-    const col = it.kind === 'shard' ? [.55, .85, 1] : it.kind === 'flask' ? [1, .75, .3] : [.9, .85, .75];
+    const col = it.kind === 'shard' ? [.55, .85, 1] : it.kind === 'flask' ? [1, .75, .3] : it.kind === 'rune' ? [.8, .5, 1] : it.kind === 'scroll' ? [1, .85, .45] : it.kind === 'mats' ? [.75, .78, .82] : [.9, .85, .75];
     R.dynPrim(PRIM.diamond, it.x, y - .3, it.z, 0, t * 2, 0, .35, .7, .35, col, MAT.FIRE, 2.5);
     R.light(it.x, y, it.z, 4, col[0], col[1], col[2], 1);
     if (Math.random() < .3) FX.add({ x: it.x + rnd(-.3, .3), y, z: it.z + rnd(-.3, .3), vy: rnd(.5, 1.2), life: .8, col, emis: 2, glyph: symCode('·') });
@@ -457,19 +497,27 @@ G.frame = function (now) {
 G.update = function (dt) {
   const P = G.player;
   if (G.started) {
+    G.dt = dt;
     G.updateAim();
     P.update(dt);
     // only simulate nearby enemies
     for (const e of G.enemies) {
       const d = dist2(e.x, e.z, P.x, P.z);
-      if (d < 46 || e.state !== 'idle') e.update(dt);
-      else if (!e.computed) { e.rig.setPose(e.def.kind === 'human' ? locoPose(0, 0, {}, 0) : quadLoco(0, 0, 0)); e.rig.compute(e.x, e.y, e.z, e.face, e.scale); e.computed = true; }
+      if (d < 46 || (e.state !== 'idle' && !e.dormant)) e.update(dt);
+      else if (!e.computed) { e.restPose(); e.computed = true; }
     }
     G.enemies = G.enemies.filter(e => !(e.dead && e.deathT > 3));
+    for (const a of G.allies) a.update(dt);
+    G.allies = G.allies.filter(a => !(a.dead && a.deathT > 3));
+    if (G.boss && G.boss.type === 'necro' && !G.boss.phase2 && G.boss.hp < G.boss.maxHp * .5) { G.boss.phase2 = true; G.boss.cd = 0; UI.banner('СЕСТРА КЛИЧЕ МЕРТВИХ', 'bad'); Spells.enemyCast(G.boss, { cast: 'summon' }); }
     if (G.boss && G.boss.type === 'karon' && !G.boss.phase2 && G.boss.hp < G.boss.maxHp * .5) { G.boss.phase2 = true; G.boss.cd = 0; UI.toast('Пожирач у люті'); }
     if (G.boss && G.boss.type === 'warden' && !G.boss.phase2 && G.boss.hp < G.boss.maxHp * .5) { G.boss.phase2 = true; G.boss.rig.blade.mat = MAT.FIRE; G.boss.rig.blade.emis = 2; G.boss.rig.blade.col = [1, .5, .15]; UI.banner('КЛИНОК СТРАЖА ПАЛАЄ', 'bad'); SFX.roar(); }
     if (G.bossActive && G.boss && (P.state === 'dead')) { G.onBossReset(G.boss); G.boss.setState('return'); }
-    Proj.update(dt); Spells.update(dt); FX.update(dt); NET.update(dt); NET.tick();
+    else if (G.bossActive && G.boss && G.boss.type !== 'karon' && dist2(P.x, P.z, G.boss.hx, G.boss.hz) > 40) { G.onBossReset(G.boss); UI.toast('Ворог втратив твій слід'); }
+    Proj.update(dt); Spells.update(dt); Spells.updateDark(dt); FX.update(dt); NET.update(dt); NET.tick();
+    RPG.update(dt);
+    if (G.saveT > 0 && (G.saveT -= dt) <= 0) G.save();
+    if ((G.autoT -= dt) <= 0 && P.state !== 'dead') G.save();
     // region names
     const reg = World.regionAt(P.x, P.z);
     if (reg && reg !== G.region) { G.region = reg; UI.region(reg); }
@@ -480,7 +528,7 @@ G.update = function (dt) {
     // post fx state
     R.post.lowhp = lerp(R.post.lowhp, P.hp / P.maxHp < .25 && P.state !== 'dead' ? 1 : 0, dt * 3);
     R.post.desat = lerp(R.post.desat, P.state === 'dead' ? .85 : 0, dt * 1.5);
-    UI.update(dt);
+    UI.update(dt); RUI.update(dt);
   } else {
     // title: slow orbit around the first altar
     for (const e of G.enemies) if (dist2(e.x, e.z, P.x, P.z) < 30) e.update(dt * .5);
@@ -526,14 +574,21 @@ G.render = function () {
   const md = [-.35, -.62, -.7]; const ml = Math.hypot(...md); env.moonDir = md.map(v => v / ml);
   if (!env.moonCol || env.moonCol.length !== 3) env.moonCol = [.42, .5, .72];
   if (!env._init) { env.moonCol = [.42, .5, .72]; env._init = true; }
-  env.amb = reg === 'crater' ? [.09, .05, .05] : [.05, .065, .11];
+  env.amb = reg === 'crater' ? [.09, .05, .05] : reg === 'crypt' ? [.035, .06, .045] : reg === 'village' ? [.07, .06, .07] : [.05, .065, .11];
+  const bm = clamp(Dread.blood / 4, 0, 1) * (Dread.blood > 0 ? 1 : 0);
+  G.bloodK = lerp(G.bloodK || 0, bm, .02);
+  if (G.bloodK > .01) { env.amb = mixc(env.amb, [.11, .02, .02], G.bloodK * .8); env.moonCol = mixc(G.bossesDown.has('karon') ? [.75, .7, .8] : [.42, .5, .72], [.85, .18, .12], G.bloodK); }
+  else if (G.bloodPrev > .01) env.moonCol = G.bossesDown.has('karon') ? [.75, .7, .8] : [.42, .5, .72];
+  G.bloodPrev = G.bloodK;
   R.playerPos = [P.x, P.y, P.z];
   R.cutR = G.started ? 3.4 : 0;
   // submit
   P.draw();
   for (const e of G.enemies) { if (Math.abs(e.x - c.tx) < 34 && Math.abs(e.z - c.tz) < 34) e.draw(); }
+  for (const a of G.allies) a.draw();
   NET.draw();
   G.drawWorldFx();
+  if (G.started) RPG.draw(); else NPC.draw();
   Proj.draw(); Spells.draw(); FX.draw();
   R.render(World);
 };

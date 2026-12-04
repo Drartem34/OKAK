@@ -14,12 +14,7 @@ function bar(cur, max, lag, perChar) {
   return `<span class="f">${'█'.repeat(f)}</span><span class="d">${'▓'.repeat(d)}</span><span class="e">${'░'.repeat(Math.max(0, n - f - d))}</span>`;
 }
 
-UI.init = function () {
-  const sl = $('slots');
-  sl.innerHTML = `<div class="slot flask" id="slF"><span class="k">R</span><span class="g">✚</span><span class="c" id="flN">3</span></div>` +
-    SPELLS.map((s, i) => `<div class="slot" id="sl${i}" title="${s.name}"><span class="k">${s.key}</span><span class="g" style="color:rgb(${s.col.map(c => c * 255 | 0)})">${s.glyph}</span><span class="c">${s.mana}</span><div class="cd" id="cd${i}"></div></div>`).join('');
-
-};
+UI.init = function () { UI.refreshSlots(); };
 
 UI.toast = function (msg) { const t = $('toast'); t.textContent = msg; t.style.opacity = 1; UI.toastT = 2.2; };
 UI.banner = function (text, cls = '') { const b = $('banner'); b.className = cls; $('bannerT').textContent = text; b.style.opacity = 1; UI.bannerT = cls === 'good' ? 3.5 : 1.3; };
@@ -67,7 +62,7 @@ UI.update = function (dt) {
     $('bSt').innerHTML = bar(P.stamina, P.maxSt, 0, per);
     $('bMp').innerHTML = bar(P.mana, P.maxMana, 0, per);
   }
-  const lk = `Рівень ${P.level} · клинок +${P.weaponLvl}${P.shards ? ` · уламки ${P.shards}` : ''}`;
+  const lk = `Рівень ${P.level} · зброя +${P.weaponLvl}${P.shards ? ` · уламки ${P.shards}` : ''}${G.tier ? ` · загроза ${G.tier}` : ''}${Dread.blood > 0 ? ' · кривавий місяць' : ''}`;
   if (lk !== UI.cache.lvl) { $('lvl').textContent = lk; UI.cache.lvl = lk; }
   const an = fmtNum(P.ash); if (an !== UI.cache.ash) { $('ashN').textContent = an; UI.cache.ash = an; }
   if (UI.cache.fl !== P.flasks) { $('flN').textContent = '×' + P.flasks; UI.cache.fl = P.flasks; $('slF').classList.toggle('no', P.flasks <= 0); }
@@ -117,6 +112,7 @@ UI.update = function (dt) {
     if (!g.vis) continue;
     UI.mark('g' + g.peer, 'ghostname', g.name, g.x, g.y + 2.4, g.z);
   }
+  RUI.marks();
   for (const [k, m] of UI.marks) {
     if (!m.seen) { m.el.remove(); UI.marks.delete(k); }
     else if (k === 'lock') m.el.id = 'lockmark';
@@ -128,12 +124,12 @@ UI.update = function (dt) {
 };
 
 // ---------------- menus ----------------
-UI.open = function (html, onBind) {
-  $('menu').classList.remove('hide'); $('menuPanel').innerHTML = html; G.menuOpen = true;
+UI.open = function (html, onBind, cls) {
+  $('menu').classList.remove('hide'); $('menuPanel').className = 'panel' + (cls ? ' ' + cls : ''); $('menuPanel').innerHTML = html; $('menuPanel').scrollTop = 0; G.menuOpen = true; UI.jrnOpen = false;
   onBind && onBind($('menuPanel'));
   const first = $('menuPanel').querySelector('button:not([disabled])'); first && first.focus({ preventScroll: true });
 };
-UI.close = function () { $('menu').classList.add('hide'); G.menuOpen = false; };
+UI.close = function () { $('menu').classList.add('hide'); G.menuOpen = false; UI.jrnOpen = false; };
 const on = (id, fn) => { const el = $(id); if (el) el.onclick = (e) => { SFX.ui(); fn(e); }; };
 
 UI.showTitle = function (hasSave) {
@@ -158,19 +154,20 @@ UI.openControls = function (back) {
   const touch = G.touch;
   const rows = touch ? [
     ['Лівий джойстик', 'рух (довше — біг)'], ['†', 'удар, комбо з трьох'], ['‡ утримати', 'заряджений важкий удар'], ['▣', 'блок; вчасно — парирування'], ['↻', 'перекат з невразливістю'],
-    ['☼ ψ ∆ Ω', 'заклинання'], ['✚', 'Флакон Сяйва'], ['E', 'взаємодія'], ['◎', 'фіксація цілі'],
+    ['☼ ψ ∆ Ω', 'заклинання'], ['✚', 'Флакон Сяйва'], ['◈', 'швидкий предмет: трава, бомба, ладан'], ['E', 'взаємодія, розмова'], ['◎', 'фіксація цілі'], ['▤', 'журнал: карта, спорядження, чари, завдання'],
   ] : [
     ['WASD', 'рух'], ['Shift', 'біг'], ['ЛКМ', 'удар (комбо з трьох)'], ['F (утримати)', 'важкий удар, заряджається'], ['ПКМ', 'блок; натиснути вчасно — парирування'],
     ['Пробіл', 'перекат з невразливістю'], ['1 2 3 4', 'заклинання, ціль під курсором'], ['R', 'Флакон Сяйва'], ['E', 'взаємодія: вівтар, напис, предмет'],
+    ['C', 'швидкий предмет: трава, бомба, ладан'], ['I', 'журнал: спорядження, чари, завдання, записи'], ['M', 'карта, що відкривається, коли досліджуєш'],
     ['Tab / СКМ', 'фіксація цілі'], ['T', 'залишити напис іншим гравцям'], ['Esc', 'пауза'], ['Колесо', 'наближення'],
   ];
-  UI.open(`<h2>Керування</h2><div class="sub">Парируй удар і добий ворога. Заходь зі спини. Удар мечем повертає ману.</div>
+  UI.open(`<h2>Керування</h2><div class="sub">Парируй удар і добий ворога. Заходь зі спини. Удар зброєю повертає ману. Кістяки встають знову, якщо не добити їх вогнем, важким або критичним ударом.</div>
     <table class="keys">${rows.map(r => `<tr><td>${r[0]}</td><td>${r[1]}</td></tr>`).join('')}</table>
     <button class="btn" id="kBack" style="margin-top:14px">Назад</button>`, () => on('kBack', back));
 };
 
 UI.openSettings = function (back) {
-  const dn = ['Висока (дрібні символи)', 'Середня', 'Низька (великі символи)'];
+  const dn = ['Ультра (найдрібніші символи)', 'Висока', 'Середня', 'Низька (великі символи)'];
   UI.open(`<h2>Налаштування</h2><div class="sub">Щільність символів змінює вигляд і швидкодію.</div>
     <label class="set">Щільність гліфів<select id="sDen">${dn.map((d, i) => `<option value="${i}" ${R.density === i ? 'selected' : ''}>${d}</option>`).join('')}</select></label>
     <label class="set">Тіні<select id="sSh"><option value="1" ${R.shadowsOn ? 'selected' : ''}>Увімкнено</option><option value="0" ${!R.shadowsOn ? 'selected' : ''}>Вимкнено</option></select></label>
@@ -191,11 +188,15 @@ UI.openPause = function () {
   G.paused = true;
   UI.open(`<h2>Пауза</h2><div class="sub">Світ завмер. Але не назавжди.</div>
     <button class="btn" id="pRes">Продовжити</button>
+    <button class="btn" id="pJrn">Журнал <small>I · M</small></button>
+    <button class="btn" id="pSave">Зберегти гру</button>
     <button class="btn" id="pMsg">Залишити напис <small>T</small></button>
     <button class="btn" id="pKeys">Керування</button>
     <button class="btn" id="pSet">Налаштування</button>
     <button class="btn" id="pQuit">До головного меню</button>`, () => {
     on('pRes', () => { UI.close(); G.paused = false; });
+    on('pJrn', () => UI.openJournal('gear', () => UI.openPause()));
+    on('pSave', () => { G.save(); $('pSave').innerHTML = 'Збережено ✓ <small>' + new Date().toLocaleTimeString('uk-UA', { hour: '2-digit', minute: '2-digit' }) + '</small>'; });
     on('pMsg', () => UI.openComposer());
     on('pKeys', () => UI.openControls(() => UI.openPause()));
     on('pSet', () => UI.openSettings(() => UI.openPause()));
@@ -213,7 +214,8 @@ UI.openAltar = function (altar) {
   UI.open(`<h2>${escapeHTML(altar.name)}</h2><div class="sub">Руни відновили тебе. Вороги знову піднялися.</div>
     <div class="cost">Попіл: ${fmtNum(P.ash)} · наступний рівень: ${fmtNum(cost)}</div>
     ${statRows.map(([k, n, d]) => `<div class="stat"><b>${n} <span>· ${d}</span></b><span>${P.stats[k]}</span><button data-s="${k}" ${P.ash < cost ? 'disabled' : ''} aria-label="Підвищити ${n}">+</button></div>`).join('')}
-    <button class="btn" id="aUp" ${P.shards < shardCost || P.weaponLvl >= 5 ? 'disabled' : ''}>Загартувати клинок до +${Math.min(5, P.weaponLvl + 1)} <small>${P.weaponLvl >= 5 ? 'межа' : `уламків: ${P.shards}/${shardCost}`}</small></button>
+    <button class="btn" id="aUp" ${P.shards < shardCost || P.weaponLvl >= 5 ? 'disabled' : ''}>Загартувати зброю до +${Math.min(5, P.weaponLvl + 1)} <small>${P.weaponLvl >= 5 ? 'межа' : `уламків: ${P.shards}/${shardCost}`}</small></button>
+    <div class="row"><button class="btn" id="aWeave">Рунічне плетіння <small>чари</small></button><button class="btn" id="aGear">Журнал <small>спорядження</small></button>${altar.id === 'a5' ? '<button class="btn" id="aForge">Кузня Гната</button>' : ''}</div>
     <div class="sub" style="margin:14px 0 4px">Мандрувати до вівтаря</div>
     <div class="row">${lit.map(a => `<button class="btn" data-t="${a.id}" ${a.id === altar.id ? 'disabled' : ''}>${escapeHTML(a.name.replace('Вівтар ', ''))}</button>`).join('')}</div>
     <button class="btn" id="aLeave" style="margin-top:10px">Піднятися</button>`, (el) => {
@@ -224,6 +226,9 @@ UI.openAltar = function (altar) {
     el.querySelectorAll('[data-t]').forEach(b => b.onclick = () => { SFX.ui(); G.travel(b.dataset.t); });
     on('aUp', () => { P.shards -= shardCost; P.weaponLvl++; P.recalc(); SFX.levelUp(); FX.sparks(P.x, P.y + 1, P.z, 40); G.save(); UI.openAltar(altar); });
     on('aLeave', () => { UI.close(); G.leaveAltar(); });
+    on('aWeave', () => UI.openWeave(() => UI.openAltar(altar)));
+    on('aGear', () => UI.openJournal('gear', () => UI.openAltar(altar)));
+    on('aForge', () => UI.openForge(() => UI.openAltar(altar)));
   });
 };
 

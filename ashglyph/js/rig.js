@@ -324,3 +324,146 @@ function buildBeast(look) {
   }
   return r;
 }
+
+// ---------- skeletons, critters, horrors, folk ----------
+CLIPS.eBow = { keys: [[0, {}], [.45, { chest: [0, -.9, 0], root: [0, -.3, 0], shL: [-1.55, 0, .25], elL: [0, 0, 0], shR: [-1.5, 0, -.35], elR: [-2.1, 0, 0], head: [0, .6, 0] }],
+  [.62, { chest: [0, -.95, 0], root: [0, -.3, 0], shL: [-1.55, 0, .25], elL: [0, 0, 0], shR: [-1.3, 0, -.8], elR: [-2.4, 0, 0], head: [0, .6, 0] }],
+  [.7, { chest: [0, -.9, 0], root: [0, -.3, 0], shL: [-1.55, 0, .25], elL: [0, 0, 0], shR: [-1.2, 0, .2], elR: [-.4, 0, 0], head: [0, .6, 0] }], [1, {}]] };
+CLIPS.slump = { keys: [[0, { y: -.62, root: [-.25, 0, 0], chest: [.55, 0, .1], head: [.6, .2, 0], hiL: [-1.5, .2, 0], knL: [.2, 0, 0], hiR: [-1.4, -.2, 0], knR: [.3, 0, 0], shR: [.1, 0, -.2], elR: [-.3, 0, 0], shL: [.1, 0, .25], elL: [-.2, 0, 0] }], [1, { y: -.62, root: [-.25, 0, 0], chest: [.55, 0, .1], head: [.6, .2, 0], hiL: [-1.5, .2, 0], knL: [.2, 0, 0], hiR: [-1.4, -.2, 0], knR: [.3, 0, 0], shR: [.1, 0, -.2], elR: [-.3, 0, 0], shL: [.1, 0, .25], elL: [-.2, 0, 0] }]] };
+CLIPS.sitCross = { keys: [[0, { y: -.66, chest: [.15, 0, 0], head: [.1, 0, 0], hiL: [-1.5, -.5, 0], knL: [2.3, 0, 0], hiR: [-1.5, .5, 0], knR: [2.3, 0, 0], shR: [-.4, 0, -.2], elR: [-1.3, 0, 0], shL: [-.4, 0, .2], elL: [-1.3, 0, 0] }], [1, { y: -.66, chest: [.15, 0, 0], head: [.1, 0, 0], hiL: [-1.5, -.5, 0], knL: [2.3, 0, 0], hiR: [-1.5, .5, 0], knR: [2.3, 0, 0], shR: [-.4, 0, -.2], elR: [-1.3, 0, 0], shL: [-.4, 0, .2], elL: [-1.3, 0, 0] }]] };
+
+function buildSkeleton(look) {
+  const r = new Rig(HUMAN_JOINTS, HJ);
+  const B = look.bone, D = mulc(B, .62), E = look.eye;
+  r.part('root', R.meshes.box, 0, 0, 0, .3, .12, .17, B, MAT.BONE);
+  r.part('root', R.meshes.box, 0, .2, -.02, .08, .42, .08, D, MAT.BONE);
+  if (look.rag) r.part('root', R.meshes.box, 0, -.17, 0, .34, .32, .2, look.rag, MAT.CLOTH);
+  r.part('chest', R.meshes.box, 0, .16, -.05, .08, .5, .08, D, MAT.BONE);
+  for (let k = 0; k < 4; k++) r.part('chest', R.meshes.box, 0, .02 + k * .1, .02, .42 - k * .03, .04, .22, B, MAT.BONE);
+  r.part('chest', R.meshes.box, 0, .4, 0, .46, .05, .12, B, MAT.BONE); // collar bones
+  r.part('head', R.meshes.sphere, 0, .14, 0, .25, .27, .27, B, MAT.BONE);
+  r.part('head', R.meshes.box, 0, .02, .07, .17, .07, .14, D, MAT.BONE); // jaw
+  r.part('head', R.meshes.box, -.055, .15, .125, .055, .05, .03, E, MAT.FIRE, 2.4);
+  r.part('head', R.meshes.box, .055, .15, .125, .055, .05, .03, E, MAT.FIRE, 2.4);
+  if (look.helm) { r.part('head', R.meshes.box, 0, .25, 0, .3, .14, .31, look.helm, MAT.METAL); r.part('head', R.meshes.cone4, 0, .38, 0, .1, .2, .1, look.helm, MAT.METAL); }
+  for (const s of ['L', 'R']) {
+    r.part('sh' + s, R.meshes.sphere, 0, 0, 0, .12, .12, .12, B, MAT.BONE);
+    r.part('sh' + s, R.meshes.box, 0, -.16, 0, .07, .32, .07, B, MAT.BONE);
+    r.part('el' + s, R.meshes.box, 0, -.15, 0, .06, .3, .06, D, MAT.BONE);
+    r.part('ha' + s, R.meshes.box, 0, -.04, 0, .08, .1, .05, B, MAT.BONE);
+    r.part('hi' + s, R.meshes.box, 0, -.22, 0, .08, .46, .08, B, MAT.BONE);
+    r.part('kn' + s, R.meshes.box, 0, -.22, 0, .07, .46, .07, D, MAT.BONE);
+    r.part('kn' + s, R.meshes.box, 0, -.45, .05, .09, .05, .2, B, MAT.BONE);
+  }
+  const W = look.weapon;
+  if (W === 'sword') r.blade = r.part('haR', R.meshes.box, 0, -.5, 0, .07, .82, .025, hex(0x7a6e5e), MAT.METAL);
+  else if (W === 'club') {
+    r.part('haR', R.meshes.box, 0, -.4, 0, .09, .9, .09, hex(0x4a3628), MAT.BARK);
+    r.blade = r.part('haR', R.meshes.box, 0, -.95, 0, .26, .38, .26, hex(0x5a4636), MAT.BARK);
+    for (let k = 0; k < 4; k++) r.part('haR', R.meshes.cone4, Math.sin(k * 1.57) * .14, -.95, Math.cos(k * 1.57) * .14, .06, .16, .06, B, MAT.BONE, 0, k * 1.57, Math.PI / 2);
+  } else if (W === 'bow') {
+    r.part('haL', R.meshes.box, 0, .05, .2, .04, .55, .04, hex(0x5a4030), MAT.BARK, .35, 0, 0);
+    r.part('haL', R.meshes.box, 0, -.05, -.2, .04, .55, .04, hex(0x5a4030), MAT.BARK, -.35, 0, 0);
+    r.part('haL', R.meshes.box, 0, 0, -.06, .015, .95, .015, hex(0xcfc6b0), MAT.BONE);
+  }
+  if (look.shield) r.shield = r.part('elL', R.meshes.disc24, .1, -.12, 0, .55, .05, .55, hex(0x4a3a2c), MAT.BARK, 0, 0, 0, Math.PI / 2);
+  return r;
+}
+
+function buildNecro(look) {
+  const r = new Rig(HUMAN_JOINTS, HJ);
+  const C = look.robe, D = look.dark, B = look.bone, G2 = look.glow;
+  r.part('root', R.meshes.cone, 0, -1.0, 0, 1.0, 1.45, 1.0, D, MAT.CLOTH);
+  r.part('root', R.meshes.cone, 0, -.9, 0, .8, 1.2, .8, C, MAT.CLOTH);
+  r.part('chest', R.meshes.box, 0, .16, 0, .46, .5, .3, C, MAT.CLOTH);
+  for (let k = 0; k < 3; k++) r.part('chest', R.meshes.box, 0, .08 + k * .12, .16, .32 - k * .05, .035, .04, B, MAT.BONE);
+  r.part('head', R.meshes.cone4, 0, -.04, -.02, .46, .66, .46, D, MAT.CLOTH, 0, Math.PI / 4, 0);
+  r.part('head', R.meshes.sphere, 0, .12, .06, .24, .27, .24, B, MAT.BONE);
+  r.part('head', R.meshes.box, -.055, .14, .17, .05, .05, .03, G2, MAT.FIRE, 3);
+  r.part('head', R.meshes.box, .055, .14, .17, .05, .05, .03, G2, MAT.FIRE, 3);
+  for (let k = 0; k < 5; k++) r.part('head', R.meshes.cone4, (k - 2) * .09, .34 + (2 - Math.abs(k - 2)) * .05, 0, .05, .26 + (2 - Math.abs(k - 2)) * .08, .05, B, MAT.BONE);
+  for (const s of ['L', 'R']) {
+    r.part('sh' + s, R.meshes.box, 0, -.17, 0, .16, .36, .16, C, MAT.CLOTH);
+    r.part('el' + s, R.meshes.cone, 0, -.32, 0, .22, .4, .22, D, MAT.CLOTH);
+    r.part('ha' + s, R.meshes.box, 0, -.06, 0, .06, .14, .06, B, MAT.BONE);
+  }
+  r.part('haR', R.meshes.box, 0, -.1, 0, .05, 2.1, .05, hex(0x2a2220), MAT.BARK);
+  r.part('haR', R.meshes.sphere, 0, 1.0, 0, .22, .24, .22, B, MAT.BONE);
+  r.orb = r.part('haR', R.meshes.cone4, 0, 1.18, 0, .16, .4, .16, G2, MAT.FIRE, 2.8);
+  return r;
+}
+
+function buildRabbit(look) {
+  const J = QUAD_JOINTS.map(j => j.slice());
+  J[0] = [-1, 0, .3, 0]; J[1] = [0, 0, .08, .19]; J[2] = [1, 0, .06, .08]; J[3] = [2, 0, -.04, .05];
+  J[4] = [0, .08, -.08, .15]; J[5] = [4, 0, -.1, 0]; J[6] = [0, -.08, -.08, .15]; J[7] = [6, 0, -.1, 0];
+  J[8] = [0, .1, -.05, -.15]; J[9] = [8, 0, -.12, 0]; J[10] = [0, -.1, -.05, -.15]; J[11] = [10, 0, -.12, 0];
+  J[12] = [0, 0, .05, -.24]; J[13] = [12, 0, 0, -.04]; J[14] = [13, 0, 0, -.04];
+  const r = new Rig(J, QJ);
+  const F = look.fur, L = look.light;
+  r.part('root', R.meshes.sphere, 0, .02, 0, .34, .3, .46, F, MAT.CLOTH);
+  r.part('root', R.meshes.sphere, 0, -.04, .04, .24, .2, .3, L, MAT.CLOTH);
+  r.part('neck', R.meshes.sphere, 0, .02, .03, .2, .2, .2, F, MAT.CLOTH);
+  r.part('head', R.meshes.sphere, 0, .03, .06, .2, .19, .25, F, MAT.CLOTH);
+  r.part('head', R.meshes.box, .055, .2, -.02, .05, .3, .08, F, MAT.CLOTH, -.35, 0, .18);
+  r.part('head', R.meshes.box, -.055, .2, -.02, .05, .3, .08, F, MAT.CLOTH, -.35, 0, -.18);
+  r.eyes = [r.part('head', R.meshes.box, .08, .07, .13, .035, .035, .02, [.06, .04, .04], MAT.CLOTH), r.part('head', R.meshes.box, -.08, .07, .13, .035, .035, .02, [.06, .04, .04], MAT.CLOTH)];
+  for (const l of ['flL', 'flR']) r.part(l, R.meshes.box, 0, -.05, .02, .07, .14, .08, F, MAT.CLOTH);
+  for (const l of ['blL', 'blR']) { r.part(l, R.meshes.box, 0, -.03, .03, .1, .16, .22, F, MAT.CLOTH); r.part(l + 'k', R.meshes.box, 0, -.02, .06, .07, .05, .2, L, MAT.CLOTH); }
+  r.part('tail', R.meshes.sphere, 0, .02, 0, .12, .12, .12, [.9, .9, .88], MAT.CLOTH);
+  return r;
+}
+
+function buildMimic(look) {
+  const J = QUAD_JOINTS.map(j => j.slice());
+  J[0] = [-1, 0, 1.15, 0]; J[1] = [0, 0, .22, .55]; J[2] = [1, 0, .12, .38]; J[3] = [2, 0, -.12, .12];
+  J[4] = [0, .3, -.1, .42]; J[5] = [4, 0, -.58, 0]; J[6] = [0, -.3, -.1, .42]; J[7] = [6, 0, -.58, 0];
+  J[8] = [0, .3, -.05, -.42]; J[9] = [8, 0, -.62, 0]; J[10] = [0, -.3, -.05, -.42]; J[11] = [10, 0, -.62, 0];
+  J[12] = [0, 0, .05, -.55]; J[13] = [12, 0, 0, -.3]; J[14] = [13, 0, 0, -.3];
+  const r = new Rig(J, QJ);
+  const S = look.flesh, B = look.bone, F = look.fur, E = look.eye;
+  r.part('root', R.meshes.box, 0, 0, 0, .42, .36, 1.0, S, MAT.SKIN);
+  for (let k = 0; k < 6; k++) r.part('root', R.meshes.cone4, 0, .2, .4 - k * .16, .08, .26 + (k % 2) * .1, .08, B, MAT.BONE);
+  for (const sd of [-1, 1]) for (let k = 0; k < 5; k++) r.part('root', R.meshes.box, sd * .23, -.02, .32 - k * .14, .04, .34, .05, B, MAT.BONE, 0, 0, sd * .25);
+  r.part('root', R.meshes.box, .1, .17, -.15, .3, .08, .45, F, MAT.CLOTH, 0, .3, .2);
+  r.part('neck', R.meshes.box, 0, .05, .12, .16, .16, .5, S, MAT.SKIN, -.3, 0, 0);
+  r.part('head', R.meshes.box, 0, .04, .18, .3, .26, .48, B, MAT.BONE);
+  r.part('head', R.meshes.box, .07, .32, -.05, .06, .5, .1, F, MAT.CLOTH, -.9, 0, .5);
+  r.part('head', R.meshes.box, -.08, .3, -.05, .06, .42, .1, F, MAT.CLOTH, -1.3, 0, -.4);
+  for (let k = 0; k < 6; k++) r.part('head', R.meshes.box, (k % 3 - 1) * .08, .12 + Math.floor(k / 3) * .06, .3 - Math.floor(k / 3) * .05, .04, .035, .03, E, MAT.FIRE, 3);
+  for (let k = 0; k < 5; k++) r.part('head', R.meshes.cone4, (k - 2) * .055, -.1, .38, .03, .1, .03, [.95, .92, .85], MAT.BONE, Math.PI, 0, 0);
+  r.part('jaw', R.meshes.box, 0, -.07, .3, .26, .06, .46, B, MAT.BONE);
+  r.part('jaw', R.meshes.box, 0, -.02, .28, .18, .04, .36, [.7, .08, .06], MAT.FIRE, .8);
+  for (let k = 0; k < 5; k++) r.part('jaw', R.meshes.cone4, (k - 2) * .055, .0, .44 - Math.abs(k - 2) * .03, .03, .11, .03, [.95, .92, .85], MAT.BONE);
+  for (const leg of ['flL', 'flR', 'blL', 'blR']) {
+    r.part(leg, R.meshes.box, 0, -.29, 0, .1, .6, .1, B, MAT.BONE);
+    r.part(leg + 'k', R.meshes.box, 0, -.31, 0, .07, .64, .07, mulc(B, .7), MAT.BONE);
+    r.part(leg + 'k', R.meshes.cone4, 0, -.64, .08, .06, .16, .06, [.9, .88, .8], MAT.BONE, Math.PI / 2, 0, 0);
+  }
+  r.part('tail', R.meshes.box, 0, 0, -.18, .08, .08, .38, S, MAT.SKIN, 0, -.4, 0, 0);
+  return r;
+}
+
+// simple folk: robes, hoods, packs, blindfolds
+function buildFolk(look) {
+  const r = new Rig(HUMAN_JOINTS, HJ);
+  const C = look.cloth, D = look.dark || mulc(look.cloth, .6), S = look.skin || hex(0xb8a48c);
+  r.part('root', R.meshes.cone, 0, -.92, 0, .8, 1.2, .8, C, MAT.CLOTH);
+  r.part('chest', R.meshes.box, 0, .15, 0, .42, .46, .26, C, MAT.CLOTH);
+  r.part('head', R.meshes.sphere, 0, .12, .02, .23, .27, .24, S, MAT.SKIN);
+  if (look.hood !== false) r.part('head', R.meshes.cone4, 0, .02, -.03, .44, .58, .44, D, MAT.CLOTH, 0, Math.PI / 4, 0);
+  if (look.blind) r.part('head', R.meshes.box, 0, .14, .1, .26, .06, .1, hex(0xd8d0c0), MAT.CLOTH);
+  else { r.part('head', R.meshes.box, -.05, .14, .12, .04, .03, .02, look.eye || [.15, .12, .1], MAT.CLOTH); r.part('head', R.meshes.box, .05, .14, .12, .04, .03, .02, look.eye || [.15, .12, .1], MAT.CLOTH); }
+  if (look.beard) r.part('head', R.meshes.cone4, 0, -.02, .1, .2, .3, .1, look.beard, MAT.CLOTH, Math.PI, 0, 0);
+  for (const s of ['L', 'R']) {
+    r.part('sh' + s, R.meshes.box, 0, -.16, 0, .14, .34, .14, C, MAT.CLOTH);
+    r.part('el' + s, R.meshes.box, 0, -.15, 0, .12, .3, .12, D, MAT.CLOTH);
+    r.part('ha' + s, R.meshes.box, 0, -.03, 0, .07, .08, .07, S, MAT.SKIN);
+    r.part('hi' + s, R.meshes.box, 0, -.22, 0, .14, .44, .14, D, MAT.CLOTH);
+    r.part('kn' + s, R.meshes.box, 0, -.22, 0, .12, .44, .12, D, MAT.CLOTH);
+  }
+  if (look.pack) { r.part('chest', R.meshes.box, 0, .1, -.3, .5, .62, .34, hex(0x5a4430), MAT.BARK); r.part('chest', R.meshes.box, 0, .5, -.3, .56, .1, .4, hex(0x3a2c20), MAT.BARK); }
+  if (look.lantern) r.lantern = r.part('haL', R.meshes.box, 0, -.18, 0, .12, .16, .12, [1, .7, .3], MAT.FIRE, 2.6);
+  if (look.staff) r.part('haR', R.meshes.box, 0, .1, 0, .05, 1.9, .05, hex(0x3a2a20), MAT.BARK);
+  return r;
+}

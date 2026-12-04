@@ -27,6 +27,34 @@ const GLYPH_ROWS = [
 const SYM = {}; GLYPH_ROWS[14].g.forEach((c, i) => SYM[c] = i);
 const symCode = (c, row = 14) => (row * 32 + (row === 14 ? (SYM[c] ?? 0) : c));
 
+// wind shared by grass (fragment), foliage sway (vertex) and swaying shadows
+const WIND_GLSL = `
+uniform float u_wind;
+const vec2 WDIR = vec2(.893, -.45);
+float wh(vec2 p){ vec3 q = fract(vec3(p.xyx)*.1031); q += dot(q, q.yzx+33.33); return fract((q.x+q.y)*q.z); }
+float wn(vec2 p){ vec2 i=floor(p), f=fract(p); f=f*f*(3.-2.*f);
+  return mix(mix(wh(i),wh(i+vec2(1,0)),f.x), mix(wh(i+vec2(0,1)),wh(i+vec2(1,1)),f.x), f.y); }
+// travelling gust fronts rolling across the land
+float gustAt(vec2 p, float t){ vec2 q = p*.055 - WDIR*t*.45; return smoothstep(.36, .8, wn(q)*.68 + wn(q*2.6+3.7)*.32); }
+vec2 windSway(vec3 p, float t, float w){
+  float g = gustAt(p.xz, t);
+  float s = u_wind*(.2 + g*.95) + sin(t*1.7 + dot(p.xz, WDIR)*.45 + w*2.)*(.08 + g*.2);
+  vec2 d = WDIR*s + vec2(sin(t*3.3 + p.y*2.3 + p.x*1.1), cos(t*2.9 + p.y*1.9 + p.z))*(.05 + g*.07);
+  return d*w;
+}`;
+// identical displacement in the scene and shadow passes (otherwise canopies self-shadow)
+const SWAY_GLSL = `
+uniform vec3 u_pp;
+uniform vec4 u_tr[8];
+vec3 swayed(vec3 wp, float w){
+  vec2 d = windSway(wp, u_time, w);
+  float low = smoothstep(2.4, .6, wp.y - u_pp.y);
+  for (int i=0;i<8;i++){ vec4 t = u_tr[i]; if (t.w <= 0.) continue;
+    vec2 q = wp.xz - t.xy; float r = length(q);
+    d += q/(r+1e-3) * smoothstep(t.z*1.5, t.z*.3, r) * t.w * .6 * min(w, 1.) * low; }
+  return wp + vec3(d.x, -dot(d,d)*.25, d.y);
+}`;
+
 const SCENE_VS = `#version 300 es
 ${MAT_GLSL}
 layout(location=0) in vec3 a_pos;
@@ -35,13 +63,18 @@ layout(location=2) in vec4 a_col;
 layout(location=3) in float a_mat;
 uniform mat4 u_vp, u_model;
 uniform vec4 u_tint;
-uniform float u_mat, u_time;
+uniform float u_mat, u_time, u_sway;
+${WIND_GLSL}
+${SWAY_GLSL}
 out vec3 v_wp; out vec3 v_n; out vec4 v_col; flat out float v_mat; out float v_emis;
 void main(){
   vec4 wp = u_model * vec4(a_pos,1.);
   float m = u_mat < 0. ? a_mat : u_mat;
   int mi = int(m+.5);
-  if (mi == M_LEAF) { float h = max(wp.y-1.5,0.); wp.x += sin(u_time*1.2 + wp.x*.3 + wp.z*.21)*.05*h; wp.z += cos(u_time*.9 + wp.x*.2)*.04*h; }
+  // foliage: per-vertex sway weight lives in colour alpha (0 at the root)
+  if (u_sway > .5 && a_col.a > 0. && (mi == M_LEAF || mi == M_BARK || mi == M_BONE)) {
+    wp.xyz = swayed(wp.xyz, a_col.a);
+  }
   v_wp = wp.xyz; v_n = mat3(u_model) * a_nrm;
   v_col = vec4(a_col.rgb * u_tint.rgb, a_col.a); v_mat = m; v_emis = u_tint.a;
   gl_Position = u_vp * wp;
@@ -59,6 +92,7 @@ uniform vec2 u_camRight, u_camFwd;
 uniform vec4 u_lp[24]; uniform vec4 u_lc[24]; uniform int u_nl;
 uniform vec4 u_tr[8];
 uniform float u_time, u_darkR, u_darkMin;
+${WIND_GLSL}
 layout(location=0) out vec4 o0; layout(location=1) out vec4 o1;
 float h13(vec3 p){ p = fract(p*.1031); p += dot(p, p.zyx+31.32); return fract((p.x+p.y)*p.z); }
 float h12(vec2 p){ vec3 q = fract(vec3(p.xyx)*.1031); q += dot(q, q.yzx+33.33); return fract((q.x+q.y)*q.z); }
@@ -80,12 +114,13 @@ void main(){
   int m = int(v_mat+.5);
   vec3 base = v_col.rgb;
   vec3 N = normalize(v_n);
-  float noise = h13(floor(v_wp*9.)+.5);
+  float noise = h13(floor(v_wp*14.)+.5);
+  bool inCut = false;
   if (u_cutR > 0. && (m == M_LEAF || m == M_BARK || m == M_BONE || m == M_STONE) && v_wp.y > u_pp.y + .5) {
     vec3 dp = v_wp - u_pp - vec3(0.,1.,0.);
     float along = dot(dp, -u_viewDir);
     float sd = length(dp + u_viewDir*along);
-    if (along > .8) { float k = smoothstep(u_cutR, u_cutR*.45, sd); if (noise < k*.9) discard; }
+    if (along > .8) { float k = smoothstep(u_cutR, u_cutR*.45, sd); if (noise < k*.9) discard; inCut = k > .05; }
   }
   float param = noise, emis = 0.;
   vec3 col;
@@ -94,8 +129,10 @@ void main(){
     float dirt = v_col.a + (vn(v_wp.xz*.9)-.5)*.55 + (noise-.5)*.3;
     if (dirt > .5) { m = M_DIRT; base = mix(vec3(.33,.27,.2), vec3(.2,.16,.13), noise); }
     else {
-      vec2 bend = vec2(sin(u_time*1.1 + v_wp.x*.25 + v_wp.z*.17)*.4 + .2, cos(u_time*.8 + v_wp.z*.21)*.15)
-                + (vec2(vn(v_wp.xz*1.9), vn(v_wp.zx*1.9+7.))-.5)*1.3;
+      float g = gustAt(v_wp.xz, u_time);
+      float s = u_wind*(.16 + g*1.65) + sin(u_time*2.3 + dot(v_wp.xz, WDIR)*.9 + noise*1.4)*(.2 + g*.3);
+      vec2 bend = WDIR*s + vec2(-WDIR.y, WDIR.x)*sin(u_time*1.7 + v_wp.x*.5 + v_wp.z*.3)*.14
+                + (vec2(vn(v_wp.xz*1.9), vn(v_wp.zx*1.9+7.))-.5)*.75;
       for (int i=0;i<8;i++){ vec4 t=u_tr[i]; if (t.w<=0.) continue;
         vec2 d = v_wp.xz - t.xy; float r = length(d);
         float k = smoothstep(t.z, t.z*.2, r)*t.w;
@@ -103,9 +140,10 @@ void main(){
       float sx = dot(bend, u_camRight), sy = dot(bend, u_camFwd);
       float ang = 1.5708 - atan(sx, 1. + abs(sy)*.35);
       param = clamp(ang/3.14159, 0., 1.);
-      base *= .7 + noise*.55;
+      base *= (.7 + noise*.55) * (1. + g*.32*u_wind);
       N = normalize(vec3(bend.x*.15, 1., bend.y*.15));
       if (noise > .993) { m = M_FLOWER; base = vec3(1.,.42,.12); }
+      else if (noise > .982 && vn(v_wp.xz*.35+11.) > .45) { m = M_FLOWER; base = vec3(.78,.86,.82)*.8; }
     }
   }
   if (m == M_WATER) {
@@ -142,6 +180,12 @@ void main(){
       light += u_lc[i].rgb*u_lc[i].a*att*(max(dot(N, d/dl),0.)*.7+.3); }
     if (m == M_LEAF || m == M_FLOWER) col = base * dot(light, vec3(.4,.4,.2)) * 1.45;
     else col = base*light;
+    if (m == M_LEAF) col *= 1. + .22*sin(u_time*5.5 + noise*25.)*(.25 + gustAt(v_wp.xz, u_time));
+    // moonlit rim so silhouettes read against the ground
+    if (m != M_DIRT && m != M_ASH && m != M_FLOWER && !(m == M_STONE && N.y > .75)) {
+      float fres = pow(1. - clamp(dot(N, -u_viewDir), 0., 1.), 2.6);
+      col += (base*.7 + vec3(.06,.08,.12)) * u_moonCol * fres * (m == M_LEAF ? .45 : .9);
+    }
     if (m == M_METAL || m == M_GOLD || m == M_ICE || m == M_BONE) {
       vec3 H = normalize(-u_moonDir - u_viewDir);
       col += pow(max(dot(N,H),0.), 20.) * u_moonCol * sh * (m == M_BONE ? .3 : .9);
@@ -153,13 +197,25 @@ void main(){
   float fd = length(v_wp.xz - u_player.xz);
   col *= mix(1., u_darkMin, smoothstep(u_darkR*.55, u_darkR*1.5, fd));
   o0 = vec4(col, float(m)/255.);
-  o1 = vec4(noise, param, clamp(emis*.25,0.,1.), 1.);
+  float dz = inCut ? 1. : clamp(dot(v_wp - u_player, u_viewDir)/60. + .5, 0., .995);
+  o1 = vec4(noise, param, clamp(emis*.25,0.,1.), dz);
 }`;
 
 const SHADOW_VS = `#version 300 es
+${MAT_GLSL}
 layout(location=0) in vec3 a_pos;
+layout(location=2) in vec4 a_col;
+layout(location=3) in float a_mat;
 uniform mat4 u_vp, u_model;
-void main(){ gl_Position = u_vp * u_model * vec4(a_pos,1.); }`;
+uniform float u_time, u_sway;
+${WIND_GLSL}
+${SWAY_GLSL}
+void main(){
+  vec4 wp = u_model * vec4(a_pos,1.);
+  int mi = int(a_mat+.5);
+  if (u_sway > .5 && a_col.a > 0. && (mi == M_LEAF || mi == M_BARK || mi == M_BONE)) wp.xyz = swayed(wp.xyz, a_col.a);
+  gl_Position = u_vp * wp;
+}`;
 const SHADOW_FS = `#version 300 es
 precision mediump float; out vec4 o; void main(){ o = vec4(1.); }`;
 
@@ -167,17 +223,17 @@ const POINT_VS = `#version 300 es
 layout(location=0) in vec3 a_pos;
 layout(location=1) in vec4 a_col;
 layout(location=2) in vec3 a_p;
-uniform mat4 u_vp; uniform float u_pscale;
-out vec4 v_col; flat out vec3 v_p;
-void main(){ v_col = a_col; v_p = a_p; gl_PointSize = max(1., a_p.x*u_pscale); gl_Position = u_vp * vec4(a_pos,1.); }`;
+uniform mat4 u_vp; uniform float u_pscale; uniform vec3 u_player, u_viewDir;
+out vec4 v_col; flat out vec3 v_p; out float v_d;
+void main(){ v_col = a_col; v_p = a_p; v_d = clamp(dot(a_pos - u_player, u_viewDir)/60. + .5, 0., .995); gl_PointSize = max(1., a_p.x*u_pscale); gl_Position = u_vp * vec4(a_pos,1.); }`;
 const POINT_FS = `#version 300 es
 precision highp float;
-in vec4 v_col; flat in vec3 v_p;
+in vec4 v_col; flat in vec3 v_p; in float v_d;
 layout(location=0) out vec4 o0; layout(location=1) out vec4 o1;
 void main(){
   float idx = mod(v_p.z, 32.), row = floor(v_p.z/32.);
   o0 = vec4(v_col.rgb, v_p.y/255.);
-  o1 = vec4(idx/31., row/15., clamp(v_col.a*.25,0.,1.), 1.);
+  o1 = vec4(idx/31., row/15., clamp(v_col.a*.25,0.,1.), v_d);
 }`;
 
 const FS_VS = `#version 300 es
@@ -249,6 +305,11 @@ void main(){
   vec3 hue = col / max(L, 1e-4);
   float inten = clamp(pow(L, .65) * gain, 0., 2.2);
   vec3 outc = hue * inten * cov + col * fill;
+  ivec2 cm = textureSize(u_g1, 0) - 1;
+  float dn = min(min(texelFetch(u_g1, clamp(c+ivec2(1,0), ivec2(0), cm), 0).a, texelFetch(u_g1, clamp(c-ivec2(1,0), ivec2(0), cm), 0).a),
+                 min(texelFetch(u_g1, clamp(c+ivec2(0,1), ivec2(0), cm), 0).a, texelFetch(u_g1, clamp(c-ivec2(0,1), ivec2(0), cm), 0).a));
+  float edge = smoothstep(.016, .036, b.a - dn);
+  outc *= 1. - .85*edge;
   vec2 uv = gl_FragCoord.xy / u_res;
   vec2 buv = (gl_FragCoord.xy + u_off + vec2(u_cell)) / (vec2(textureSize(u_bloom,0)) * vec2(u_cell));
   outc += texture(u_bloom, buv).rgb * u_bloomK;
@@ -279,8 +340,11 @@ class Geo {
       nx = uy * vz - uz * vy; ny = uz * vx - ux * vz; nz = ux * vy - uy * vx;
       const l = Math.hypot(nx, ny, nz) || 1; nx /= l; ny /= l; nz /= l;
     }
-    const a = col[3] ?? 0;
-    for (const p of [p0, p1, p2]) this.v.push(p[0], p[1], p[2], nx, ny, nz, col[0], col[1], col[2], a, mat);
+    const a = col[3] ?? 0, sw = Geo.sway;
+    for (const p of [p0, p1, p2]) {
+      const aa = sw ? sw.k * Math.pow(clamp((p[1] - sw.y0) / sw.h, 0, 1.4), sw.e) + 1e-3 : a;
+      this.v.push(p[0], p[1], p[2], nx, ny, nz, col[0], col[1], col[2], aa, mat);
+    }
   }
   // add a unit primitive transformed by matrix
   prim(P, mtx, col, mat) {
@@ -295,6 +359,8 @@ class Geo {
     m4trs(_tmpM, tx, ty, tz, rx, ry, rz, sx, sy, sz); this.prim(P, _tmpM, col, mat);
   }
 }
+
+Geo.sway = null; // {y0, h, k, e}: while set, vertices get a wind weight by height
 
 // unit primitives as flat triangle lists (CCW, outward)
 const PRIM = (() => {
@@ -482,9 +548,9 @@ R.makeShadow = function () {
   gl.bindFramebuffer(gl.FRAMEBUFFER, null);
 };
 
-const DENSITIES = [[5, 8], [6, 10], [8, 13]];
+const DENSITIES = [[3.5, 6], [4.5, 7.5], [6, 10], [8, 13]];
 R.resize = function (force) {
-  const dpr = Math.min(window.devicePixelRatio || 1, 2);
+  const dpr = Math.min(window.devicePixelRatio || 1, 3);
   const W = Math.max(1, Math.floor(R.canvas.clientWidth * dpr)), H = Math.max(1, Math.floor(R.canvas.clientHeight * dpr));
   const [cwc, chc] = DENSITIES[R.density];
   const cw = Math.max(4, Math.round(cwc * dpr)), ch = Math.max(6, Math.round(chc * dpr));
@@ -670,9 +736,20 @@ R.dynPrim = function (P, tx, ty, tz, rx, ry, rz, sx, sy, sz, col, mat, emis) {
 };
 
 // ---------- frame ----------
+R.windDir = [.893, -.45];
+R.trArr = function () { const tr = R._tr || (R._tr = new Float32Array(32)); tr.fill(0); R.tramplers.slice(0, 8).forEach((t, i) => tr.set(t, i * 4)); return tr; };
+// JS twin of the shader's gustAt() (audio, particles)
+R.gustAt = (() => {
+  const fr = (v) => v - Math.floor(v);
+  const wh = (x, y) => { let a = fr(x * .1031), b = fr(y * .1031), c = a; const d = a * (b + 33.33) + b * (c + 33.33) + c * (a + 33.33); a += d; b += d; c += d; return fr((a + b) * c); };
+  const wn = (x, y) => { const ix = Math.floor(x), iy = Math.floor(y); let fx = x - ix, fy = y - iy; fx = fx * fx * (3 - 2 * fx); fy = fy * fy * (3 - 2 * fy);
+    return lerp(lerp(wh(ix, iy), wh(ix + 1, iy), fx), lerp(wh(ix, iy + 1), wh(ix + 1, iy + 1), fx), fy); };
+  return (x, z, t) => { const qx = x * .055 - .893 * t * .45, qz = z * .055 + .45 * t * .45; return smooth(.36, .8, wn(qx, qz) * .68 + wn(qx * 2.6 + 3.7, qz * 2.6 + 3.7) * .32); };
+})();
 R.render = function (world) {
   const gl = R.gl, c = R.cam, env = R.env;
   R.stats.draws = 0;
+  R.wind = .9 + .28 * Math.sin(R.time * .13) + .14 * Math.sin(R.time * .41 + 1.3);
   // ----- shadow pass -----
   const lvp = m4();
   if (R.shadowsOn) {
@@ -695,7 +772,10 @@ R.render = function (world) {
     gl.uniformMatrix4fv(P.u.u_vp, false, lvp);
     const ident = m4();
     gl.uniformMatrix4fv(P.u.u_model, false, ident);
+    gl.uniform1f(P.u.u_time, R.time); gl.uniform1f(P.u.u_wind, R.wind); gl.uniform1f(P.u.u_sway, 1);
+    gl.uniform3fv(P.u.u_pp, R.playerPos || [c.tx, c.ty, c.tz]); gl.uniform4fv(P.u.u_tr, R.trArr());
     for (const ch of world.visibleChunks(c.tx, c.tz, ext + 6)) { gl.bindVertexArray(ch.mesh.vao); gl.drawArrays(gl.TRIANGLES, 0, ch.mesh.n); R.stats.draws++; }
+    gl.uniform1f(P.u.u_sway, 0);
     for (const q of R.queue) {
       if (!q.shadow) continue;
       if (Math.abs(q.m[12] - cx) > ext + 4 || Math.abs(q.m[14] - cz) > ext + 4) continue;
@@ -708,7 +788,7 @@ R.render = function (world) {
   gl.bindFramebuffer(gl.FRAMEBUFFER, R.T.gfb);
   gl.viewport(0, 0, R.bw, R.bh);
   gl.clearBufferfv(gl.COLOR, 0, [0, 0, 0, 0]);
-  gl.clearBufferfv(gl.COLOR, 1, [0, 0, 0, 0]);
+  gl.clearBufferfv(gl.COLOR, 1, [0, 0, 0, 1]);
   gl.clear(gl.DEPTH_BUFFER_BIT);
   gl.enable(gl.DEPTH_TEST); gl.depthFunc(gl.LEQUAL); gl.depthMask(true);
   const P = R.P.scene; gl.useProgram(P.p);
@@ -726,7 +806,7 @@ R.render = function (world) {
   gl.uniform2f(U.u_camRight, c.right[0] / crl, c.right[2] / crl);
   const fl = Math.hypot(c.fwd[0], c.fwd[2]);
   gl.uniform2f(U.u_camFwd, c.fwd[0] / fl, c.fwd[2] / fl);
-  gl.uniform1f(U.u_time, R.time);
+  gl.uniform1f(U.u_time, R.time); gl.uniform1f(U.u_wind, R.wind);
   gl.uniform1f(U.u_darkR, env.darkR); gl.uniform1f(U.u_darkMin, env.darkMin);
   // lights: nearest 24
   const L = R.lights;
@@ -735,15 +815,15 @@ R.render = function (world) {
   const lp = new Float32Array(96), lc = new Float32Array(96);
   for (let i = 0; i < nl; i++) { const l = L[i]; lp.set([l[0], l[1], l[2], l[3]], i * 4); lc.set([l[4], l[5], l[6], l[7]], i * 4); }
   gl.uniform4fv(U.u_lp, lp); gl.uniform4fv(U.u_lc, lc); gl.uniform1i(U.u_nl, nl);
-  const tr = new Float32Array(32);
-  R.tramplers.slice(0, 8).forEach((t, i) => tr.set(t, i * 4));
-  gl.uniform4fv(U.u_tr, tr);
+  gl.uniform4fv(U.u_tr, R.trArr());
   // static world
   const ident = m4();
   gl.uniformMatrix4fv(U.u_model, false, ident);
   gl.uniform4f(U.u_tint, 1, 1, 1, 0); gl.uniform1f(U.u_mat, -1);
   const viewR = Math.hypot(c.halfW, c.halfH / Math.sin(c.pitch)) + 6;
+  gl.uniform1f(U.u_sway, 1);
   for (const ch of world.visibleChunks(c.tx, c.tz, viewR)) { gl.bindVertexArray(ch.mesh.vao); gl.drawArrays(gl.TRIANGLES, 0, ch.mesh.n); R.stats.draws++; }
+  gl.uniform1f(U.u_sway, 0);
   // dynamic parts
   for (const q of R.queue) {
     gl.uniformMatrix4fv(U.u_model, false, q.m);
@@ -765,6 +845,7 @@ R.render = function (world) {
     const PP = R.P.points; gl.useProgram(PP.p);
     gl.uniformMatrix4fv(PP.u.u_vp, false, c.vp);
     gl.uniform1f(PP.u.u_pscale, 1);
+    gl.uniform3f(PP.u.u_player, c.tx, c.ty, c.tz); gl.uniform3fv(PP.u.u_viewDir, c.fwd);
     gl.bindBuffer(gl.ARRAY_BUFFER, R.pts.buf);
     gl.bufferSubData(gl.ARRAY_BUFFER, 0, R.pts.data, 0, R.pts.n * 10);
     gl.bindVertexArray(R.pts.vao); gl.drawArrays(gl.POINTS, 0, R.pts.n); R.stats.draws++;

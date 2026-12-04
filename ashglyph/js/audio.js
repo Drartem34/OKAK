@@ -65,7 +65,7 @@ SFX.ambient = function () {
   const wf = C.createBiquadFilter(); wf.type = 'bandpass'; wf.frequency.value = 500; wf.Q.value = .7;
   const wg = C.createGain(); wg.gain.value = .045; ws.connect(wf); wf.connect(wg); wg.connect(SFX.music); ws.start();
   const wl = C.createOscillator(), wlg = C.createGain(); wl.frequency.value = .09; wlg.gain.value = 300; wl.connect(wlg); wlg.connect(wf.frequency); wl.start();
-  const wl2 = C.createOscillator(), wlg2 = C.createGain(); wl2.frequency.value = .13; wlg2.gain.value = .03; wl2.connect(wlg2); wlg2.connect(wg.gain); wl2.start();
+  SFX.windGain = wg; SFX.windFilter = wf;
   // distant bells
   const bell = () => {
     if (!SFX.bossOn) {
@@ -146,3 +146,39 @@ SFX.pickup = () => { [880, 1175, 1568].forEach((f, i) => tone(f, .5, 'sine', .07
 SFX.gate = () => { noise(1.5, .2, { f: 400, f2: 1600, a: .3 }); tone(110, 1.5, 'sine', .15, { a: .3 }); };
 SFX.youDied = () => { tone(73.4, 4, 'sawtooth', .18, { lp: 400, a: .3 }); tone(87.3, 4, 'sawtooth', .12, { lp: 400, a: .3 }); tone(36.7, 4, 'sine', .3, { a: .3 }); };
 SFX.victory = () => { [293.7, 370, 440, 587.3, 740, 880].forEach((f, i) => tone(f, 5, 'sine', .07, { delay: i * .2, a: .4 })); };
+
+// ---------- dread & rpg ----------
+SFX.wHit = (el) => {
+  if (el === 'fire') { noise(.5, .25, { type: 'lowpass', f: 1400, f2: 250 }); tone(140, .35, 'sawtooth', .08, { to: 70, lp: 800 }); }
+  else if (el === 'frost') { [1500, 1900, 2500].forEach((f, k) => tone(f, .5, 'sine', .04, { delay: k * .03 })); noise(.3, .12, { type: 'highpass', f: 4000 }); }
+  else if (el === 'storm') SFX.zap();
+  else if (el === 'void') { tone(70, .7, 'sine', .2, { to: 30 }); noise(.5, .1, { f: 300, f2: 80 }); }
+  else if (el === 'blood') { noise(.25, .25, { type: 'lowpass', f: 600, f2: 200 }); tone(90, .3, 'sine', .2, { to: 50 }); }
+  else if (el === 'bone') { for (let k = 0; k < 4; k++) noise(.04, .2, { type: 'bandpass', f: 1800 + k * 300, q: 4, delay: k * .03 }); }
+  else if (el === 'soul') { [660, 880, 990].forEach((f, k) => tone(f, .9, 'sine', .04, { to: f * .7, delay: k * .05 })); }
+  else if (el === 'rot') { noise(.6, .15, { type: 'lowpass', f: 500, f2: 150, a: .05 }); tone(55, .5, 'sawtooth', .06, { lp: 300 }); }
+};
+SFX.rattle = () => { for (let k = 0; k < 7; k++) noise(.035, .16, { type: 'bandpass', f: 1400 + Math.random() * 1600, q: 5, delay: k * .045 + Math.random() * .02 }); };
+SFX.boneSpike = () => { noise(.12, .2, { type: 'bandpass', f: 900, q: 2 }); tone(220, .15, 'square', .03, { to: 90, lp: 900 }); };
+SFX.arrow = () => { noise(.18, .12, { type: 'highpass', f: 2500, f2: 6000 }); tone(500, .1, 'triangle', .03, { to: 200 }); };
+SFX.shriek = () => {
+  for (let i = 0; i < 5; i++) tone(500 + i * 170, 1.3, 'sawtooth', .07, { to: 1200 + i * 300, lp: 3500, a: .02 });
+  noise(1.2, .3, { type: 'bandpass', f: 1800, f2: 600, q: 1.5 }); tone(60, 1, 'sine', .4, { to: 30 });
+};
+SFX.heartbeat = () => { tone(52, .16, 'sine', .45, { to: 38 }); tone(48, .2, 'sine', .35, { to: 34, delay: .2 }); };
+SFX.whisper = () => {
+  if (!SFX.ctx) return;
+  for (let k = 0; k < 5; k++) noise(rnd(.15, .4), .045, { type: 'bandpass', f: rnd(1800, 4200), q: 6, delay: k * rnd(.12, .3), a: .05 });
+  tone(rnd(180, 260), 1.4, 'sine', .015, { to: rnd(120, 180), delay: .2, a: .4 });
+};
+SFX.caw = (d = 5) => { const v = clamp(.12 - d * .006, .02, .12); for (let k = 0; k < 2; k++) { tone(900, .18, 'sawtooth', v, { to: 600, lp: 2200, delay: k * .26 }); noise(.16, v, { type: 'bandpass', f: 1500, q: 3, delay: k * .26 }); } };
+SFX.anvil = (d = 5) => { const v = clamp(.09 - d * .003, .01, .09); [1250, 1890, 2650].forEach((f, i) => tone(f, .5 - i * .1, 'sine', v)); noise(.04, v * 2, { type: 'highpass', f: 3000 }); };
+SFX.voice = (f = 300) => { for (let k = 0; k < 4; k++) tone(f * rnd(.85, 1.2), .09, 'triangle', .03, { lp: 1600, delay: k * .09 }); };
+SFX.silence = (sec) => {
+  if (!SFX.ctx) return; const t = _t();
+  for (const g of [SFX.droneGain, SFX.windGain]) if (g) { g.gain.cancelScheduledValues(t); g.gain.setTargetAtTime(.003, t, .4); g.gain.setTargetAtTime(g === SFX.droneGain ? .07 : .045, t + sec, 2); }
+};
+SFX.bloodMoon = () => { tone(41, 4, 'sawtooth', .2, { lp: 300, a: .8 }); tone(43.6, 4, 'sawtooth', .16, { lp: 300, a: .8 }); [293.7, 277.2].forEach((f, i) => tone(f, 3, 'sine', .04, { delay: 1 + i * .6, a: .5 })); };
+SFX.childHum = () => { [523, 494, 440, 392].forEach((f, i) => tone(f, .6, 'sine', .025, { delay: .4 + i * .45, a: .1 })); };
+const _death = SFX.death;
+SFX.death = (type) => { if (type === 'rabbit') tone(1400, .25, 'sine', .06, { to: 700 }); else if (type === 'skeleton' || type === 'skelArcher' || type === 'skelBrute') SFX.rattle(); else _death(type); };

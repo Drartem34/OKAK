@@ -25,6 +25,13 @@ FX.update = function (dt) {
       const s = p.swirl, dx = s.x - p.x, dz = s.z - p.z, dy = s.y - p.y, d = Math.hypot(dx, dz) + .01;
       p.vx += (dx / d * s.k - dz / d * s.k * .8) * dt; p.vz += (dz / d * s.k + dx / d * s.k * .8) * dt; p.vy += dy * dt * 2;
     }
+    if (p.leaf) { // tumbling leaf: bob, flip glyph, settle on the ground
+      const t = G.time + p.ph;
+      p.vy = Math.sin(t * 2.6) * .8 - .35;
+      p.glyph = p.leaf[(Math.floor(t * 5) % 3 + 3) % 3];
+      const gy = World.groundY(p.x, p.z) + .06;
+      if (p.y < gy) { p.y = gy; p.vx *= .92; p.vz *= .92; }
+    }
     p.vy -= p.grav * dt;
     const dr = 1 - p.drag * dt; p.vx *= dr; p.vy *= dr; p.vz *= dr;
     p.x += p.vx * dt; p.y += p.vy * dt; p.z += p.vz * dt;
@@ -150,13 +157,22 @@ FX.castAura = function (p, S) {
   if (!p._circle || p._circle.t > p._circle.dur) { p._circle = { x: p.x, y: p.y, z: p.z, r: 1.6, t: 0, dur: S.cast + .3, col: S.col, emis: 2.2, spin: 2, fadeIn: .15 }; FX.decals.push(p._circle); }
   p._circle.x = p.x; p._circle.z = p.z; p._circle.y = p.y;
 };
+FX.boneBurst = function (e) {
+  for (let i = 0; i < 40; i++) { const a = rnd(0, TAU), v = rnd(1.5, 5); FX.add({ x: e.x, y: e.y + rnd(.4, 1.4) * e.scale, z: e.z, vx: Math.sin(a) * v, vy: rnd(1, 4), vz: Math.cos(a) * v, life: rnd(.4, .9), col: [.88, .84, .74], emis: .3, grav: 14, glyph: S_(pick(['†', '°', '·', '%', '¤'])), mat: MAT.SYM }); }
+  FX.decals.push({ x: e.x, y: World.groundY(e.x, e.z), z: e.z, r: .9 * e.scale, t: 0, dur: 6, col: [.5, .48, .42], emis: .1, mat: MAT.BONE, prim: PRIM.disc24 });
+};
 FX.stain = function (x, y, z) { // death stain marker
   for (let i = 0; i < 3; i++) FX.add({ x: x + rnd(-.3, .3), y: y + rnd(.1, .8), z: z + rnd(-.3, .3), vy: rnd(.4, 1), life: rnd(.6, 1.2), col: [.4, 1, .6], emis: 2, glyph: S_(pick(['°', '·', '*'])) });
 };
 
 // ---------------- combat core ----------------
 const Combat = {};
-Combat.targetsOf = function (a) { return a.team === 0 ? G.enemies.filter(e => !e.dead && !e.phased) : (G.player.state === 'dead' ? [] : [G.player]); };
+Combat.targetsOf = function (a) {
+  if (a.team === 0) return G.enemies.filter(e => !e.dead && !e.phased);
+  const out = G.player.state === 'dead' ? [] : [G.player];
+  for (const al of G.allies) if (!al.dead && !al.phased) out.push(al);
+  return out;
+};
 Combat.arc = function (a, range, arc, cb) {
   for (const t of Combat.targetsOf(a)) {
     const d = dist2(a.x, a.z, t.x, t.z) - t.r;
@@ -172,7 +188,16 @@ Combat.damage = function (t, dmg, src, o = {}) {
   const fromYaw = src ? Math.atan2(t.x - src.x, t.z - src.z) : 0;
   if (t === G.player) return Combat.hurtPlayer(dmg, src, fromYaw, o);
   // enemy
-  if (t.dead) return 'none';
+  if (t.dead || t.state === 'collapsed' || t.state === 'rise') return 'none';
+  const P = G.player, fx = Inv.fx, byP = src === P, melee = byP && !o.spell;
+  if (t.hexT > 0) dmg *= 1.3;
+  if (byP || (src && src.ally)) {
+    if (t.def.undead) dmg *= 1 + (fx.undead || 0);
+    if (fx.lowHp && P.hp < P.maxHp / 3) dmg *= 1 + fx.lowHp;
+    if (o.crit) dmg *= 1 + (fx.crit || 0);
+  }
+  if (melee && fx.wInf === 'bone') o.poise = (o.poise || 10) * 1.5;
+  t.lastHit = { fire: !!o.fire, crit: !!o.crit, heavy: !!o.heavy };
   const front = Math.abs(wrapAng(fromYaw + Math.PI - t.face)) < 1.1;
   if (t.guardUp && front && !o.crit && !o.spell && t.state !== 'attack' && t.state !== 'stagger' && (o.poise || 0) < 50) {
     FX.sparks(t.x + Math.sin(t.face) * .5, t.y + 1.1, t.z + Math.cos(t.face) * .5, 12, [.8, .9, 1]);
@@ -184,10 +209,12 @@ Combat.damage = function (t, dmg, src, o = {}) {
     return 'blocked';
   }
   t.hp -= dmg; t.flash = 1; t.hpShow = 4;
+  if (melee) Combat.onMelee(t, dmg, o);
   UI.dmgNum(t.x, t.y + 2 * t.scale, t.z, dmg, o.crit ? 'crit' : o.spell ? 'spell' : '');
-  if (!o.spell || o.blood) FX.blood(t.x, t.y + 1 * t.scale, t.z, fromYaw, o.crit ? 30 : 12, t.type === 'wraith' ? [.5, .7, 1] : t.type === 'karon' ? [1, .45, .1] : [.75, .05, .05]);
+  if ((!o.spell || o.blood) && !t.def.rise) FX.blood(t.x, t.y + 1 * t.scale, t.z, fromYaw, o.crit ? 30 : 12, t.type === 'wraith' ? [.5, .7, 1] : t.type === 'karon' ? [1, .45, .1] : [.75, .05, .05]);
+  else if (!o.spell) for (let i = 0; i < (o.crit ? 24 : 9); i++) { const a = fromYaw + rnd(-1, 1), v = rnd(2, 5); FX.add({ x: t.x, y: t.y + 1.1 * t.scale, z: t.z, vx: Math.sin(a) * v, vy: rnd(1, 4), vz: Math.cos(a) * v, life: rnd(.3, .7), col: [.9, .86, .76], emis: .3, grav: 14, glyph: S_(pick(['·', '°', '†'])) }); }
   if (!o.spell) { SFX.hit(t.boss); G.hitstop = Math.max(G.hitstop, o.crit ? .15 : .06); G.shake = Math.max(G.shake, .18); }
-  if (!t.aggro && !t.boss) { t.aggro = true; t.setState('chase'); }
+  if (!t.aggro && !t.boss && !t.def.critter) { t.aggro = true; t.setState('chase'); }
   if (t.hp <= 0) { if (o.crit && t.state === 'crit') return 'hit'; Combat.kill(t, src); return 'kill'; }
   if (t.state !== 'crit') {
     t.poise -= o.poise || 10;
@@ -206,6 +233,9 @@ Combat.hurtPlayer = function (dmg, src, fromYaw, o) {
   const P = G.player;
   if (G.god || P.state === 'dead' || P.state === 'rest' || P.state === 'gate') return 'none';
   if (P.iframes > 0) { if (!o.aoe) UI.dodgeFx(); return 'dodged'; }
+  const fx = Inv.fx;
+  dmg *= (1 - (fx.def || 0)) * (G.incense > 0 ? .75 : 1) * (Dread.blood > 0 ? 1.15 : 1);
+  if (fx.aInf === 'void' && Math.random() < .1) { FX.blink(P.x, P.y, P.z); UI.toast('Удар провалився в ніщо'); return 'dodged'; }
   const front = src ? Math.abs(wrapAng(fromYaw + Math.PI - P.face)) < 1.2 : false;
   if (P.state === 'block' && front && !o.unblockable) {
     if (P.parryT > 0 && src && src.team === 1 && !o.ranged && !src.def.noCrit && src.state === 'attack' && (!src.boss || src.type === 'warden')) {
@@ -229,6 +259,7 @@ Combat.hurtPlayer = function (dmg, src, fromYaw, o) {
     return 'blocked';
   }
   P.hp -= dmg; P.hurtFlash = 1; P.healPending = 0;
+  if (src && src.team === 1 && !o.ranged && !src.dead && fx.aInf) Combat.armorReact(src);
   if (o.drain && src) { P.mana = Math.max(0, P.mana - 15); }
   if (o.burn) P.burn = Math.max(P.burn || 0, o.burn);
   FX.blood(P.x, P.y + 1.1, P.z, fromYaw, 16);
@@ -242,15 +273,57 @@ Combat.hurtPlayer = function (dmg, src, fromYaw, o) {
   return 'hit';
 };
 
+Combat.onMelee = function (t, dmg) {
+  const P = G.player, fx = Inv.fx;
+  P.mana = Math.min(P.maxMana, P.mana + 3 + (fx.mana || 0) + (fx.wInf === 'soul' ? 4 : 0));
+  if (fx.leech) P.hp = Math.min(P.maxHp, P.hp + dmg * fx.leech);
+  if (fx.hpPen) P.hp = Math.max(1, P.hp - 1);
+  switch (fx.wInf) {
+    case 'fire': t.burn = Math.max(t.burn, 2.5); t.burnMul = .7 * (1 + (fx.fire || 0)); t.lastHit.fire = true; break;
+    case 'frost': t.slow = Math.max(t.slow, 2); if (!t.boss && Math.random() < .12) { t.frozen = 1; t.frozenKind = 'ice'; } break;
+    case 'storm': if (Math.random() < .3) {
+      let nb = null, nd = 5; for (const o of G.enemies) { if (o === t || o.dead || o.phased || o.def.critter) continue; const d = dist2(t.x, t.z, o.x, o.z); if (d < nd) { nd = d; nb = o; } }
+      if (nb) { FX.bolts.push({ a: [t.x, t.y + 1.1 * t.scale, t.z], b: [nb.x, nb.y + 1.1 * nb.scale, nb.z], t: 0, dur: .3, col: [.55, .85, 1] }); setTimeout(() => Combat.damage(nb, dmg * .35, P, { spell: true, poise: 10 }), 40); SFX.zap(); }
+    } break;
+    case 'void': if (Math.random() < .2) { t.hp -= dmg * .25; FX.blink(t.x, t.y, t.z); if (!t.boss) { const a = Math.atan2(P.x - t.x, P.z - t.z); [t.x, t.z] = World.resolve(t.x + Math.sin(a) * .8, t.z + Math.cos(a) * .8, t.r, true); } } break;
+    case 'rot': t.poison = Math.max(t.poison || 0, 4); t.poisonDps = 4.5; break;
+  }
+};
+Combat.armorReact = function (src) {
+  const P = G.player;
+  switch (Inv.fx.aInf) {
+    case 'fire': src.burn = Math.max(src.burn, 2.5); src.burnMul = .6; break;
+    case 'frost': src.slow = Math.max(src.slow, 2.5); break;
+    case 'storm': FX.bolts.push({ a: [P.x, P.y + 1.4, P.z], b: [src.x, src.y + 1.1 * src.scale, src.z], t: 0, dur: .3, col: [.55, .85, 1] }); Combat.damage(src, 16 * P.spellMul, P, { spell: true, poise: 15 }); SFX.zap(); break;
+    case 'rot': src.poison = Math.max(src.poison || 0, 4); src.poisonDps = 4; break;
+  }
+};
 Combat.kill = function (e, src) {
   if (e.dead) return;
-  e.dead = true; e.hp = 0; e.deathT = 0; e.setState('dead');
-  const gain = Math.round(e.def.ash * (1 + (G.ngPlus || 0) * .5));
-  G.player.ash += gain; UI.ashGain(gain);
+  const P = G.player, fx = Inv.fx;
+  if (e.ally) { e.dead = true; e.hp = 0; e.deathT = 0; e.setState('dead'); return; }
+  const lh = e.lastHit || {};
+  const gain = e.ashGiven ? 0 : Math.round(e.def.ash * (1 + (G.ngPlus || 0) * .5) * (1 + (fx.ash || 0)) * (Dread.blood > 0 ? 1.5 : 1) * (e.summoned || e.riser ? .3 : 1));
+  if (gain) { e.ashGiven = true; P.ash += gain; UI.ashGain(gain); }
+  // bones that remember how to stand
+  if (e.def.rise && (e.rises || 0) < (e.def.maxRise || 2) && !lh.fire && !lh.crit && !lh.heavy && !(e.burn > 0) && !fx.noRise) { e.collapse(); return; }
+  e.dead = true; e.hp = 0; e.deathT = 0; e.setState('dead'); e.phased = false;
   SFX.death(e.type);
-  if (G.player.lock === e) G.player.lock = null;
+  if (P.lock === e) P.lock = null;
   G.kills = (G.kills || 0) + 1;
+  if (!e.summoned && !e.riser) Loot.roll(e);
+  if (e.graveT > 0 && !e.boss && !e.def.critter) Allies.raise(e.x, e.z);
+  if (e.poison > 0) for (const o of G.enemies) if (o !== e && !o.dead && dist2(o.x, o.z, e.x, e.z) < 3.2) { o.poison = Math.max(o.poison || 0, 4); o.poisonDps = e.poisonDps || 5; }
   if (e.boss) G.onBossDefeated(e);
+};
+const Allies = {};
+Allies.raise = function (x, z) {
+  G.allies = G.allies.filter(a => !a.dead);
+  if (G.allies.length >= 4) G.allies[0].life = 0;
+  const a = new Enemy('skeleton', x, z, { ally: true, rise: true });
+  G.allies.push(a);
+  FX.add({ x, y: World.groundY(x, z) + 2, z, vy: 1, life: 1.4, col: [.5, 1, .8], emis: 3, glyph: S_('†'), size: 1 });
+  UI.hint('grave', 'Чари Могили піднімають убитих. Кістяки служать тобі 45 секунд.');
 };
 
 // ---------------- projectiles ----------------
@@ -260,6 +333,13 @@ Proj.update = function (dt) {
   for (let i = Proj.list.length - 1; i >= 0; i--) {
     const p = Proj.list[i];
     p.life -= dt;
+    if (p.delay > 0) { p.delay -= dt; p.vx *= .96; p.vz *= .96; p.vy *= .9; }
+    else if (p.seek && p.team === 0) { // homing souls hunt the nearest foe
+      if (!p.tgt || p.tgt.dead || p.tgt.phased) { let b = null, bd = 16; for (const e of G.enemies) { if (e.dead || e.phased || e.def.critter || e.disguised || p.hit.has(e)) continue; const d = dist2(p.x, p.z, e.x, e.z); if (d < bd) { bd = d; b = e; } } p.tgt = b; }
+      const sp = Math.max(9, Math.hypot(p.vx, p.vz) + dt * 10);
+      if (p.tgt) { const t = p.tgt, dx = t.x - p.x, dz = t.z - p.z, dy = t.y + 1.1 * t.scale - p.y, d = Math.hypot(dx, dz, dy) + .01; p.vx = lerp(p.vx, dx / d * sp, dt * p.seek); p.vz = lerp(p.vz, dz / d * sp, dt * p.seek); p.vy = lerp(p.vy, dy / d * sp, dt * p.seek); }
+      else p.vy = lerp(p.vy, 0, dt * 2);
+    }
     if (p.home && p.team === 1) { // homing orbs
       const P = G.player, dx = P.x - p.x, dz = P.z - p.z, d = Math.hypot(dx, dz) + .01;
       const sp = Math.hypot(p.vx, p.vz);
@@ -273,19 +353,24 @@ Proj.update = function (dt) {
       for (let k = 0; k < 3; k++) FX.add({ x: p.x + rnd(-.15, .15), y: p.y + rnd(-.15, .15), z: p.z + rnd(-.15, .15), vx: rnd(-.6, .6) - p.vx * .05, vy: rnd(0, 1.2), vz: rnd(-.6, .6) - p.vz * .05, life: rnd(.25, .6), col: [1, rnd(.3, .65), .08], emis: 2.6, mat: MAT.FIRE, glyph: 0, drag: 1 });
     } else if (p.kind === 'orb') {
       if (Math.random() < .7) FX.add({ x: p.x, y: p.y, z: p.z, vx: rnd(-.3, .3), vy: rnd(-.3, .3), vz: rnd(-.3, .3), life: .4, col: [.8, .3, 1], emis: 2.5, glyph: RUNE(), mat: MAT.SYM });
+    } else if (p.kind === 'wbolt' || p.kind === 'wsoul') {
+      const el = p.w.elem; for (let k = 0; k < (p.kind === 'wbolt' ? 3 : 1); k++) Weave.part(el, { x: p.x + rnd(-.15, .15), y: p.y + rnd(-.15, .15), z: p.z + rnd(-.15, .15), vx: rnd(-.5, .5) - p.vx * .05, vy: rnd(-.2, .8), vz: rnd(-.5, .5) - p.vz * .05, life: rnd(.2, .5), drag: 1 });
+    } else if (p.kind === 'bomb') {
+      if (Math.random() < .6) FX.add({ x: p.x, y: p.y + .2, z: p.z, vy: rnd(.5, 1.5), life: .3, col: [1, .7, .3], emis: 3, glyph: S_('*') });
     } else if (p.kind === 'meteor') {
       for (let k = 0; k < 4; k++) FX.add({ x: p.x + rnd(-.4, .4), y: p.y + rnd(-.4, .4), z: p.z + rnd(-.4, .4), vx: rnd(-1, 1), vy: rnd(1, 3), vz: rnd(-1, 1), life: rnd(.3, .8), col: [1, rnd(.25, .55), .05], emis: 2.5, mat: MAT.FIRE, glyph: 0, drag: .8 });
     }
     // collision
     let boom = p.life <= 0;
     const gy = World.groundY(p.x, p.z);
-    if (p.y < gy + .1) boom = true;
+    if (p.y < gy + .1) boom = p.kind === 'arrow' ? 'silent' : true;
     if (!boom) {
-      const targets = p.team === 0 ? G.enemies : [G.player];
+      const targets = p.team === 0 ? G.enemies : [G.player, ...G.allies];
       for (const t of targets) {
-        if (t.dead || t.phased || p.hit.has(t)) continue;
+        if (t.dead || t.phased || p.hit.has(t) || (p.team === 0 && (t.def.critter || t.disguised) && p.kind === 'wsoul')) continue;
         if (dist2(p.x, p.z, t.x, t.z) < p.r + t.r && p.y > t.y - .2 && p.y < t.y + 2.4 * t.scale) {
-          if (p.kind === 'orb') { p.hit.add(t); Combat.damage(t, p.dmg, p.src, { ranged: true, kb: 2, cause: 'чари культиста' }); FX.blink(p.x, p.y, p.z); boom = 'silent'; }
+          if (p.onHit) { p.hit.add(t); p.onHit(p, t); boom = 'silent'; }
+          else if (p.kind === 'orb') { p.hit.add(t); Combat.damage(t, p.dmg, p.src, { ranged: true, kb: 2, cause: 'чари культиста' }); FX.blink(p.x, p.y, p.z); boom = 'silent'; }
           else boom = true;
           break;
         }
@@ -305,13 +390,17 @@ Proj.draw = function () {
     if (p.kind === 'comet') { R.dynPrim(PRIM.sphere, p.x, p.y, p.z, G.time * 5, G.time * 7, 0, .7, .7, .7, [1, .7, .3], MAT.FIRE, 3.5); R.light(p.x, p.y, p.z, 7, 1, .55, .2, 1.8); }
     else if (p.kind === 'orb') { R.dynPrim(PRIM.sphere, p.x, p.y, p.z, 0, G.time * 6, 0, .5, .5, .5, [.85, .35, 1], MAT.FIRE, 3); R.light(p.x, p.y, p.z, 5, .8, .3, 1, 1.2); }
     else if (p.kind === 'meteor') { R.dynPrim(PRIM.sphere, p.x, p.y, p.z, G.time * 3, G.time * 2, 0, 1.4, 1.4, 1.4, [1, .5, .15], MAT.FIRE, 3); R.light(p.x, p.y, p.z, 10, 1, .45, .1, 2); }
+    else if (p.kind === 'wbolt') { const E = p.w.E, s = .6 * p.w.giant; R.dynPrim(PRIM.sphere, p.x, p.y, p.z, G.time * 5, G.time * 7, 0, s, s, s, E.col, E.mat === MAT.VOID ? MAT.RUNE : E.mat, 3.2); R.light(p.x, p.y, p.z, 6, E.col[0], E.col[1], E.col[2], 1.5); }
+    else if (p.kind === 'wsoul') { const E = p.w.E; R.point(p.x, p.y, p.z, E.col[0], E.col[1], E.col[2], 3, 1, MAT.SYM, S_(p.w.elem === 'soul' ? '§' : p.w.elem === 'bone' ? '†' : '•')); R.light(p.x, p.y, p.z, 3, E.col[0], E.col[1], E.col[2], .7); }
+    else if (p.kind === 'arrow') { const ry = Math.atan2(p.vx, p.vz), rx = -Math.atan2(p.vy, Math.hypot(p.vx, p.vz)); R.dynPrim(PRIM.box, p.x, p.y, p.z, rx, ry, 0, .05, .05, .8, [.85, .8, .7], MAT.BONE, .4); }
+    else if (p.kind === 'bomb') { R.dynPrim(PRIM.sphere, p.x, p.y, p.z, G.time * 6, 0, 0, .32, .32, .32, [.18, .16, .14], MAT.METAL, 0); R.light(p.x, p.y + .3, p.z, 3, 1, .6, .2, .8); }
   }
 };
 
 // AoE helper
 Combat.aoe = function (x, z, rad, team, fn) {
-  const ts = team === 0 ? G.enemies : [G.player];
-  for (const t of ts) { if (t.dead) continue; const d = dist2(x, z, t.x, t.z); if (d < rad + t.r) fn(t, d); }
+  const ts = team === 0 ? G.enemies : [G.player, ...G.allies];
+  for (const t of ts) { if (t.dead || t.phased) continue; const d = dist2(x, z, t.x, t.z); if (d < rad + t.r) fn(t, d); }
 };
 
 // ---------------- spells ----------------
@@ -319,7 +408,8 @@ const Spells = {};
 Spells.cast = function (i, P) {
   const S = SPELLS[i], yaw = P.face, mul = P.spellMul;
   const hand = P.rig.jointPos('haL', 0, -.2, 0);
-  SFX.spell(i);
+  SFX.spell(S.snd ?? i);
+  if (S.woven) { Weave.cast(S, P); return; }
   if (S.id === 'comet') {
     let tx = P.x + Math.sin(yaw) * 14, tz = P.z + Math.cos(yaw) * 14;
     const sp = 19;
@@ -333,7 +423,7 @@ Spells.cast = function (i, P) {
     const hit = new Set();
     let best = null, bs = 1e9;
     for (const e of G.enemies) {
-      if (e.dead) continue;
+      if (e.dead || e.phased || e.def.critter || e.disguised) continue;
       const d = dist2(P.x, P.z, e.x, e.z), a = Math.abs(wrapAng(Math.atan2(e.x - P.x, e.z - P.z) - yaw));
       if (d < 13 && a < .7 && d + a * 4 < bs) { bs = d + a * 4; best = e; }
     }
@@ -360,7 +450,7 @@ Spells.cast = function (i, P) {
       }, k * 60);
       from = to; dmg *= .85;
       let nb = null, nd = 7;
-      for (const e of G.enemies) { if (e.dead || hit.has(e)) continue; const d = dist2(cur.x, cur.z, e.x, e.z); if (d < nd) { nd = d; nb = e; } }
+      for (const e of G.enemies) { if (e.dead || e.phased || e.def.critter || e.disguised || hit.has(e)) continue; const d = dist2(cur.x, cur.z, e.x, e.z); if (d < nd) { nd = d; nb = e; } }
       cur = nb;
     }
     R.post.flash = .12; R.post.flashCol = [.5, .8, 1];
@@ -474,8 +564,10 @@ Spells.draw = function () {
     if (s.t < 0) continue;
     const grow = Math.min(1, s.t / .12), sh = s.t > s.dur - .4 ? (s.dur - s.t) / .4 : 1;
     const h = s.h * grow * sh;
-    R.dynPrim(PRIM.cone4, s.x, s.y - .1, s.z, s.a, s.t * 0 + s.a * 3, s.b, .55 * h, h * 1.6, .55 * h, [.7, .92, 1], MAT.ICE, 1.2);
+    R.dynPrim(PRIM.cone4, s.x, s.y - .1, s.z, s.a, s.t * 0 + s.a * 3, s.b, .55 * h, h * 1.6, .55 * h, s.col || [.7, .92, 1], s.mat || MAT.ICE, s.mat === MAT.BONE ? .4 : 1.2);
   }
+  if (Spells.arcs) for (let i = Spells.arcs.length - 1; i >= 0; i--) { const a = Spells.arcs[i]; a.t += G.dt || .016; if (a.t > a.dur) { Spells.arcs.splice(i, 1); continue; } R.ribbon(a.pts, .16, a.col, MAT.BOLT, 3 * (1 - a.t / a.dur), false); }
+  if (Spells.curses) for (const c of Spells.curses) { const k = Math.min(1, c.t / c.delay); R.dynPrim(PRIM.ring32, c.x, c.y + .1, c.z, 0, c.t * 3, 0, c.r * 2 * k, 1, c.r * 2 * k, [.4, 1, .5], MAT.RUNE, 1.4 + k); R.dynPrim(PRIM.disc24, c.x, c.y + .05, c.z, 0, 0, 0, c.r * 2 * k, 1, c.r * 2 * k, [.05, .2, .08], MAT.RUNE, .4 * k); }
   if (Spells.voids) for (const v of Spells.voids) {
     const u = v.t / v.dur, s = u < .8 ? .6 + u * 1.6 : (1 - u) * 8;
     R.dynPrim(PRIM.sphere, v.x, v.y, v.z, 0, v.t * 4, 0, s, s, s, [.02, .0, .04], MAT.VOID, 0);
@@ -492,6 +584,39 @@ Spells.draw = function () {
 
 // enemy spells
 Spells.enemyCast = function (e, m) {
+  const T = e.tgt || G.player;
+  if (m.cast === 'arrow') {
+    const h = e.rig.jointPos('haL', 0, 0, 0), d = dist2(h[0], h[2], T.x, T.z), fl = d / 22;
+    const tx = T.x + Math.sin(T.face) * (T.speedNow || 0) * fl * .6, tz = T.z + Math.cos(T.face) * (T.speedNow || 0) * fl * .6;
+    const yaw = Math.atan2(tx - h[0], tz - h[2]) + rnd(-.04, .04);
+    Proj.add({ kind: 'arrow', x: h[0], y: h[1], z: h[2], vx: Math.sin(yaw) * 22, vy: (T.y + 1.1 - h[1]) / Math.max(fl, .1) + 1.6 * fl, vz: Math.cos(yaw) * 22, grav: 3.2, life: 1.6, r: .3, team: 1, dmg: m.dmg * e.dmgMul, src: e,
+      onHit: (p, t) => Combat.damage(t, p.dmg, p.src, { ranged: true, kb: 1.5, cause: 'стріла кістяка' }) });
+    SFX.arrow();
+    return;
+  }
+  if (m.cast === 'bonespear') {
+    Spells.boneLines = Spells.boneLines || [];
+    const base = Math.atan2(T.x - e.x, T.z - e.z), lines = e.phase2 ? [-.3, 0, .3] : [0];
+    for (const off of lines) Spells.boneLines.push({ x: e.x, z: e.z, yaw: base + off, k: 0, n: 8, t: 0, dmg: m.dmg * e.dmgMul, src: e });
+    SFX.rattle();
+    return;
+  }
+  if (m.cast === 'summon') {
+    const n = e.phase2 ? 4 : 3;
+    for (let k = 0; k < n; k++) {
+      const a = k / n * TAU + rnd(-.3, .3), r = rnd(3, 5);
+      const [x, z] = World.resolve(e.x + Math.sin(a) * r, e.z + Math.cos(a) * r, .5, true);
+      G.enemies.push(new Enemy(Math.random() < .3 ? 'skelArcher' : 'skeleton', x, z, { rise: true, summoned: true }));
+      for (let q = 0; q < 20; q++) FX.add({ x, y: World.groundY(x, z) + .1, z, vx: rnd(-1, 1), vy: rnd(1, 4), vz: rnd(-1, 1), life: .8, col: [.4, 1, .5], emis: 2.5, glyph: RUNE(), mat: MAT.SYM });
+    }
+    UI.toast('Сестра кличе мертвих'); SFX.whisper(); SFX.rattle();
+    return;
+  }
+  if (m.cast === 'curse') {
+    Spells.curses = Spells.curses || [];
+    Spells.curses.push({ x: e.x, z: e.z, y: World.groundY(e.x, e.z), r: 4.8, t: 0, delay: .75, dmg: m.dmg * e.dmgMul, src: e });
+    return;
+  }
   if (m.cast === 'orb') {
     const h = e.rig.jointPos('haR', 0, .8, 0), P = G.player;
     const yaw = Math.atan2(P.x - h[0], P.z - h[2]);
@@ -544,4 +669,29 @@ Spells.roar = function (e) {
   }
   UI.banner('НЕБО ПАЛАЄ', 'bad');
 };
-Spells.reset = function () { Spells.spikes = []; Spells.voids = []; Spells.waves = []; Spells.meteors = []; Spells.flames = []; Proj.list.length = 0; };
+Spells.reset = function () { Spells.spikes = []; Spells.voids = []; Spells.waves = []; Spells.meteors = []; Spells.flames = []; Spells.sigils = []; Spells.clouds = []; Spells.arcs = []; Spells.boneLines = []; Spells.curses = []; Proj.list.length = 0; };
+// bone spears erupting along a line, and curse rings (the Sister's magic)
+Spells.updateDark = function (dt) {
+  if (Spells.boneLines) for (let i = Spells.boneLines.length - 1; i >= 0; i--) {
+    const L = Spells.boneLines[i]; L.t += dt;
+    while (L.k < L.n && L.t > L.k * .085) {
+      const d = 1.6 + L.k * 1.55, x = L.x + Math.sin(L.yaw) * d, z = L.z + Math.cos(L.yaw) * d;
+      Weave.spikes(x, z, 1.1, { elem: 'bone' }, 5);
+      for (let q = 0; q < 10; q++) FX.add({ x: x + rnd(-.5, .5), y: World.groundY(x, z) + .2, z: z + rnd(-.5, .5), vx: rnd(-1, 1), vy: rnd(2, 5), vz: rnd(-1, 1), life: .5, col: [.6, .58, .52], emis: .1, grav: 14, glyph: S_(pick(['.', '°', '#'])) });
+      for (const t of [G.player, ...G.allies]) if (!t.dead && t.state !== 'dead' && dist2(t.x, t.z, x, z) < 1.25 + t.r) Combat.damage(t, L.dmg, L.src, { kb: 3, aoe: true, cause: 'кістяні списи' });
+      if (L.k % 2 === 0) SFX.boneSpike();
+      L.k++;
+    }
+    if (L.k >= L.n) Spells.boneLines.splice(i, 1);
+  }
+  if (Spells.curses) for (let i = Spells.curses.length - 1; i >= 0; i--) {
+    const c = Spells.curses[i]; c.t += dt;
+    if (c.t >= c.delay && !c.done) {
+      c.done = true;
+      for (let k = 0; k < 120; k++) { const a = rnd(0, TAU), v = rnd(3, 9); FX.add({ x: c.x, y: c.y + .4, z: c.z, vx: Math.sin(a) * v, vy: rnd(.5, 3), vz: Math.cos(a) * v, life: rnd(.4, .9), col: [.4, 1, .5], emis: 2.6, glyph: k % 2 ? RUNE() : S_('†'), mat: MAT.SYM, drag: 2 }); }
+      FX.light(c.x, c.y + 1, c.z, 12, [.4, 1, .5], 3, 3); G.shake = Math.max(G.shake, .5); SFX.boom(.9);
+      for (const t of [G.player, ...G.allies]) if (!t.dead && t.state !== 'dead' && dist2(t.x, t.z, c.x, c.z) < c.r + t.r) Combat.damage(t, c.dmg, c.src, { aoe: true, drain: true, kb: 4, unblockable: true, cause: 'прокляття Сестри' });
+    }
+    if (c.t > c.delay + .3) Spells.curses.splice(i, 1);
+  }
+};

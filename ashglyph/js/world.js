@@ -12,11 +12,16 @@ const REGIONS = [
   { id: 'lake', name: 'Чорне Дзеркало', sub: 'озеро, що тримає відбиток мертвого місяця', x: 52, z: 22, r: 36 },
   { id: 'ruins', name: 'Руїни Храму Ока', sub: 'тут молилися тому, хто не відповідав', x: 0, z: -42, r: 34 },
   { id: 'crater', name: 'Кратер Згаслого Місяця', sub: 'лігво Пожирача', x: 0, z: -96, r: 22 },
+  { id: 'village', name: 'Сіре Попелище', sub: 'село, де вікна досі світяться', x: 36, z: 88, r: 15 },
+  { id: 'crypt', name: 'Кістяний Пагорб', sub: 'кладовище, де мертві не сплять', x: -64, z: 84, r: 16 },
 ];
 
 // path polyline (main road)
 const ROAD = [[0, 112], [0, 96], [-4, 80], [-14, 64], [-26, 50], [-30, 34], [-20, 18], [-6, 8], [0, -6], [0, -24], [0, -44], [0, -62], [0, -76]];
 const ROAD2 = [[-6, 8], [14, 12], [30, 18], [34, 22]]; // to bridge
+const ROAD3 = [[-1, 91], [14, 90], [27, 88], [36, 88]]; // to the hamlet
+const ROAD4 = [[-14, 64], [-30, 70], [-44, 77], [-56, 82]]; // to the bone hill
+const VILLAGE = { x: 36, z: 88 }, CRYPT = { x: -64, z: 84 };
 const BRIDGE = { x0: 34, x1: 72, z: 22, w: 2.2 };
 const LAKE = { x: 54, z: 22, rx: 20, rz: 14 };
 const CRATER = { x: 0, z: -96, r: 18 };
@@ -29,7 +34,7 @@ function segDist(px, pz, ax, az, bx, bz) {
 }
 function roadDist(x, z) {
   let d = 1e9;
-  for (const r of [ROAD, ROAD2]) for (let i = 0; i < r.length - 1; i++) d = Math.min(d, segDist(x, z, r[i][0], r[i][1], r[i + 1][0], r[i + 1][1]));
+  for (const r of [ROAD, ROAD2, ROAD3, ROAD4]) for (let i = 0; i < r.length - 1; i++) d = Math.min(d, segDist(x, z, r[i][0], r[i][1], r[i + 1][0], r[i + 1][1]));
   return d;
 }
 function lakeVal(x, z) { const dx = (x - LAKE.x) / LAKE.rx, dz = (z - LAKE.z) / LAKE.rz; return Math.sqrt(dx * dx + dz * dz) + (fbm(x * .08, z * .08, 2) - .5) * .35; }
@@ -47,6 +52,9 @@ function terrainH(x, z) {
   // meadow
   const dm = dist2(x, z, 0, 88);
   h = lerp(h * .4 + .2, h, smooth(14, 30, dm));
+  // hamlet flat & bone-hill mound
+  h = lerp(.5, h, smooth(12, 20, dist2(x, z, VILLAGE.x, VILLAGE.z)));
+  h = lerp(2.3, h, smooth(13, 19, dist2(x, z, CRYPT.x, CRYPT.z)));
   // lake basin
   const lv = lakeVal(x, z);
   if (lv < 1.6) h = lerp(-2.2, h, smooth(.75, 1.6, lv));
@@ -209,22 +217,28 @@ World.build = function (onProgress) {
   }
   const W = World;
   const prop = (P, x, y, z, rx, ry, rz, sx, sy, sz, col, mat) => geoAt(x, z).add(P, x, y, z, rx, ry, rz, sx, sy, sz, col, mat);
-  const okSpot = (x, z, rRoad = 3.5) => roadDist(x, z) > rRoad && lakeVal(x, z) > 1.25 && !onBridge(x, z) && Math.max(Math.abs(x), Math.abs(z)) < WORLD_HALF - 18;
+  const okSpot = (x, z, rRoad = 3.5) => roadDist(x, z) > rRoad && lakeVal(x, z) > 1.25 && !onBridge(x, z) && Math.max(Math.abs(x), Math.abs(z)) < WORLD_HALF - 18
+    && dist2(x, z, VILLAGE.x, VILLAGE.z) > 17 && dist2(x, z, CRYPT.x, CRYPT.z) > 16;
+  W.treePos = [];
 
   // ----- trees -----
   const tree = (x, z, s, kind) => {
     const y = World.h(x, z) - .2;
+    W.treePos.push([x, z, kind]);
     const bark = mulc(hex(0x4a3328), .8 + r() * .4);
     if (kind === 'dead') {
+      Geo.sway = { y0: y + .4, h: 4.6 * s, k: .32, e: 1.8 };
       const bc = hex(0x8c8a86);
       prop(PRIM.cyl6, x, y, z, 0, r() * 6, 0, .35 * s, 4.2 * s, .35 * s, bc, MAT.BONE);
       for (let k = 0; k < 4; k++) {
         const a = r() * TAU, hh = (2 + r() * 2) * s;
         prop(PRIM.cyl6, x, y + hh, z, .9 + r() * .4, a, 0, .14 * s, 1.8 * s, .14 * s, bc, MAT.BONE);
       }
+      Geo.sway = null;
       W.addCircle(x, z, .45 * s, 'tree');
       return;
     }
+    Geo.sway = { y0: y + .5, h: 6 * s, k: .62, e: 1.7 };
     prop(PRIM.cyl6, x, y, z, 0, r() * 6, 0, .55 * s, 3.4 * s, .55 * s, bark, MAT.BARK);
     // roots
     for (let k = 0; k < 3; k++) { const a = r() * TAU; prop(PRIM.cone4, x + Math.sin(a) * .4 * s, y, z + Math.cos(a) * .4 * s, .5, a, 0, .45 * s, .8 * s, .45 * s, bark, MAT.BARK); }
@@ -235,7 +249,41 @@ World.build = function (onProgress) {
       const lc = hex(leafCols[Math.floor(r() * leafCols.length)]);
       prop(PRIM.sphere, x + Math.sin(a) * d, y + hh, z + Math.cos(a) * d, r(), r() * 6, r(), sz * 1.25, sz, sz * 1.25, mulc(lc, .8 + r() * .35), MAT.LEAF);
     }
+    Geo.sway = null;
     W.addCircle(x, z, .55 * s, 'tree');
+  };
+  // bushes: walk-through, sway in the wind and part around whoever pushes through
+  const BUSH = {
+    crimson: [0x9c2a22, 0xb83a25, 0x7d1f1b, 0xc8502c],
+    green: [0x24584a, 0x2b6b4f, 0x1f4a3e, 0x35705a],
+    dry: [0x6b5a3a, 0x5a4a30, 0x7a6644],
+  };
+  const bush = (x, z, s, kind) => {
+    const y = World.h(x, z) - .15;
+    Geo.sway = { y0: y, h: 1.5 * s, k: .85, e: 1.25 };
+    const cols = BUSH[kind], n = 3 + Math.floor(r() * 3);
+    for (let k = 0; k < n; k++) {
+      const a = r() * TAU, d = r() * .55 * s, sz = (.45 + r() * .4) * s;
+      prop(k % 2 ? PRIM.ico0 : PRIM.sphere, x + Math.sin(a) * d, y + sz * .7, z + Math.cos(a) * d, r(), r() * 6, r(),
+        sz * 1.3, sz * (.8 + r() * .35), sz * 1.3, mulc(hex(cols[Math.floor(r() * cols.length)]), .75 + r() * .4), MAT.LEAF);
+    }
+    if (kind !== 'dry' && r() < .5) for (let k = 0; k < 3; k++) { // a few tall fronds
+      const a = r() * TAU;
+      prop(PRIM.cone4, x + Math.sin(a) * .35 * s, y, z + Math.cos(a) * .35 * s, Math.sin(a) * .35, a, Math.cos(a) * .35, .14 * s, (1.3 + r() * .6) * s, .14 * s, mulc(hex(cols[0]), 1.1), MAT.LEAF);
+    }
+    Geo.sway = null;
+  };
+  // reeds along the lake shore
+  const reeds = (x, z) => {
+    const y = World.h(x, z) - .1;
+    Geo.sway = { y0: y, h: 2, k: 1.1, e: 1.4 };
+    const n = 3 + Math.floor(r() * 4);
+    for (let k = 0; k < n; k++) {
+      const ox = (r() - .5) * .8, oz = (r() - .5) * .8, hgt = 1.1 + r() * 1.1;
+      prop(PRIM.cone4, x + ox, y, z + oz, ox * .25, r() * 6, oz * .25, .11, hgt, .11, mulc(hex(r() < .5 ? 0x6f7a48 : 0x4f6a44), .8 + r() * .4), MAT.LEAF);
+      if (r() < .35) prop(PRIM.cyl6, x + ox * 1.1, y + hgt * .82, z + oz * 1.1, 0, 0, 0, .09, .3, .09, hex(0x4a3328), MAT.LEAF);
+    }
+    Geo.sway = null;
   };
   // forest
   for (let i = 0; i < 190; i++) {
@@ -252,6 +300,27 @@ World.build = function (onProgress) {
     if (dist2(x, z, 0, -42) < 30 || dist2(x, z, 0, 88) < 16 || dist2(x, z, CRATER.x, CRATER.z) < 30 || dist2(x, z, -40, 38) < 36) continue;
     const kind = r() < .35 ? 'dead' : (r() < .55 ? 'crimson' : 'green');
     tree(x, z, .7 + r() * .6, kind);
+  }
+  // bushes
+  for (let i = 0; i < 160; i++) { // forest undergrowth
+    const a = r() * TAU, d = Math.sqrt(r()) * 38;
+    const x = -40 + Math.cos(a) * d * 1.1, z = 38 + Math.sin(a) * d;
+    if (!okSpot(x, z, 2.2) || dist2(x, z, -38, 40) < 4) continue;
+    bush(x, z, .8 + r() * .7, r() < .75 ? 'crimson' : 'green');
+  }
+  for (let i = 0; i < 420; i++) { // open land
+    const x = (r() - .5) * 210, z = (r() - .5) * 210;
+    if (!okSpot(x, z, 2.2)) continue;
+    if (dist2(x, z, 0, -42) < 20 || dist2(x, z, 0, 88) < 5 || dist2(x, z, CRATER.x, CRATER.z) < 27) continue;
+    const ruins = dist2(x, z, 0, -42) < 34;
+    bush(x, z, .6 + r() * .8, ruins ? 'dry' : (r() < .7 ? 'green' : (r() < .5 ? 'crimson' : 'dry')));
+  }
+  for (let i = 0; i < 900; i++) { // reeds hugging the shore
+    const a = r() * TAU, k = 1 + r() * .32;
+    const x = LAKE.x + Math.cos(a) * LAKE.rx * k, z = LAKE.z + Math.sin(a) * LAKE.rz * k;
+    const lv = lakeVal(x, z);
+    if (lv < 1.02 || lv > 1.4 || onBridge(x, z) || Math.abs(z - BRIDGE.z) < BRIDGE.w + 1.2 || roadDist(x, z) < 2) continue;
+    if (r() < .55) reeds(x, z);
   }
   // ----- rocks -----
   for (let i = 0; i < 340; i++) {
@@ -359,6 +428,141 @@ World.build = function (onProgress) {
     for (const sd of [-1, 1]) { wall(FOG_GATE.x + sd * 9, FOG_GATE.z - 1, 10, 5, sd * .3); }
     W.addBox(FOG_GATE.x, FOG_GATE.z, 2.8, .4, 0, 'gate');
   }
+  // ----- story props: the dead, the hanged, the warnings -----
+  const rot2 = (x, z, rot, lx, lz) => [x + lx * Math.cos(rot) + lz * Math.sin(rot), z - lx * Math.sin(rot) + lz * Math.cos(rot)];
+  const corpse = (x, z, rot, cloth, sword) => {
+    const y = World.h(x, z) + .05;
+    const at = (lx, lz) => rot2(x, z, rot, lx, lz);
+    let [a, b] = at(0, 0); prop(PRIM.box, a, y + .12, b, 0, rot, .1, .44, .22, .78, cloth, MAT.CLOTH);
+    [a, b] = at(0, .55); prop(PRIM.sphere, a, y + .12, b, 0, rot, 0, .24, .22, .26, hex(0x9c9284), MAT.BONE);
+    [a, b] = at(.32, .1); prop(PRIM.box, a, y + .06, b, 0, rot + .9, 0, .1, .1, .55, cloth, MAT.CLOTH);
+    [a, b] = at(-.3, -.1); prop(PRIM.box, a, y + .06, b, 0, rot - .5, 0, .1, .1, .5, cloth, MAT.CLOTH);
+    [a, b] = at(.12, -.7); prop(PRIM.box, a, y + .07, b, 0, rot + .15, 0, .14, .12, .6, mulc(cloth, .7), MAT.CLOTH);
+    [a, b] = at(-.14, -.72); prop(PRIM.box, a, y + .07, b, 0, rot - .25, 0, .14, .12, .6, mulc(cloth, .7), MAT.CLOTH);
+    prop(PRIM.disc24, x, y - .02, z, 0, r() * 6, 0, 1.6 + r(), 1, 1.2 + r() * .6, [.32, .03, .03], MAT.BLOOD);
+    if (sword) { [a, b] = at(.5, .9); prop(PRIM.box, a, y + .5, b, .25, rot, .12, .07, 1.1, .025, hex(0x8a8e94), MAT.METAL); }
+  };
+  const skullPile = (x, z) => {
+    const y = World.h(x, z);
+    for (let k = 0; k < 7; k++) { const a = r() * TAU, d = k < 4 ? .3 : .12; prop(PRIM.sphere, x + Math.sin(a) * d, y + .12 + (k >= 4 ? .2 : 0) + (k === 6 ? .18 : 0), z + Math.cos(a) * d, 0, a, 0, .24, .24, .26, mulc(hex(0xb8b0a0), .8 + r() * .3), MAT.BONE); }
+  };
+  const impaled = (x, z) => {
+    const y = World.h(x, z);
+    prop(PRIM.box, x, y + 1.1, z, (r() - .5) * .2, 0, (r() - .5) * .2, .09, 2.3, .09, hex(0x3a2a20), MAT.BARK);
+    prop(PRIM.sphere, x, y + 2.35, z, .3, r() * 6, 0, .26, .28, .28, hex(0xc0b8a8), MAT.BONE);
+  };
+  const gibbet = (x, z, rot) => {
+    const y = World.h(x, z);
+    const [ax, az] = rot2(x, z, rot, 1.2, 0);
+    prop(PRIM.box, x, y + 1.9, z, 0, rot, 0, .22, 3.8, .22, hex(0x3a2a1e), MAT.BARK);
+    const [mx, mz] = rot2(x, z, rot, .65, 0);
+    prop(PRIM.box, mx, y + 3.7, mz, 0, rot, 0, 1.5, .18, .18, hex(0x3a2a1e), MAT.BARK);
+    W.addCircle(x, z, .3, 'post');
+    const hy = y + 3.6;
+    const swing = (p) => .6 * clamp((hy - p) / 2.4, 0, 1);
+    const g = geoAt(ax, az); // hanging body: per-vertex wind weight grows with depth below the beam
+    const addSw = (P, tx, ty, tz, sx, sy, sz, col, mat) => {
+      const start = g.v.length; g.add(P, tx, ty, tz, 0, rot, 0, sx, sy, sz, col, mat);
+      for (let i = start; i < g.v.length; i += 11) g.v[i + 9] = swing(g.v[i + 1]) + 1e-3;
+    };
+    addSw(PRIM.box, ax, hy - .45, az, .03, .9, .03, hex(0x8a7a5a), MAT.BARK);
+    addSw(PRIM.sphere, ax, hy - 1.05, az, .24, .27, .25, hex(0x8c8478), MAT.BONE);
+    addSw(PRIM.box, ax, hy - 1.6, az, .4, .7, .26, hex(0x4a3a30), MAT.BARK);
+    addSw(PRIM.box, ax + .08, hy - 2.25, az, .12, .6, .12, hex(0x3a2e26), MAT.BARK);
+    addSw(PRIM.box, ax - .08, hy - 2.25, az, .12, .6, .12, hex(0x3a2e26), MAT.BARK);
+  };
+  [[-46, 30, .4, hex(0x4a3a30), true], [-31, 56, 2.1, hex(0x3a3440), false], [-52, 46, 4, hex(0x5a2a22), true], [-8, 5, 1.2, hex(0x4a4038), false],
+   [30, 31, 3.3, hex(0x2e3a4a), false], [46, 37, .8, hex(0x3a3440), true], [-8, -36, 1.9, hex(0x4a3a30), true], [10, -50, 5.2, hex(0x3a2a44), false],
+   [-6, 61, .3, hex(0x4a4038), false], [31, 81, 2.4, hex(0x5a4a3a), false], [42, 95, 4.4, hex(0x3a3440), false], [-40, 75, 1, hex(0x2a3a5a), true],
+   [-49, 80.5, 3.5, hex(0x4a3a30), false], [-60, 90, 5.5, hex(0x2a3a5a), true], [18, 13, .7, hex(0x4a3a30), false]].forEach(c => corpse(...c));
+  [[-24, 69], [-36, 74], [-58, 77], [-70, 79], [-8, -24], [9, -27], [-3, 52], [58, 40], [22, -60]].forEach(p => skullPile(...p));
+  [[-26, 72], [-33, 75.5], [-41, 78.5], [-48, 81.5], [-53, 84], [-4, -16], [4, -16], [-3.5, -70], [3.5, -70]].forEach(p => impaled(...p));
+  [[-42, 24, .6], [-27, 44, 2.2], [-55, 36, 1.4], [-16, 22, 2.8]].forEach(p => gibbet(...p));
+
+  // ----- Сіре Попелище: abandoned hamlet -----
+  W.windows = [];
+  const house = (x, z, rot, w, d, ruined) => {
+    const y = World.h(x, z) - .1;
+    const at = (lx, lz) => rot2(x, z, rot, lx, lz);
+    const wallC = mulc(hex(0x8a7c68), .75 + r() * .3), beam = hex(0x3a2a1e), roofC = mulc(hex(0x6a5236), .7 + r() * .35);
+    const hgt = ruined ? 1 + r() * 1.2 : 2.4;
+    prop(PRIM.box, x, y + .15, z, 0, rot, 0, w + .4, .3, d + .4, hex(0x55524e), MAT.STONE);
+    prop(PRIM.box, x, y + .2 + hgt / 2, z, 0, rot, 0, w, hgt, d, wallC, MAT.STONE);
+    for (const [lx, lz] of [[w / 2, d / 2], [-w / 2, d / 2], [w / 2, -d / 2], [-w / 2, -d / 2]]) { const [a, b] = at(lx, lz); prop(PRIM.box, a, y + .2 + hgt / 2, b, 0, rot, 0, .22, hgt + .05, .22, beam, MAT.BARK); }
+    let [a, b] = at(0, d / 2 + .02); prop(PRIM.box, a, y + .2 + Math.min(hgt, 1.7) / 2, b, 0, rot, 0, .9, Math.min(hgt, 1.7), .08, hex(0x0c0806), MAT.BARK);
+    if (!ruined) {
+      const ang = .62, rh = (d / 2 + .35) * Math.tan(ang), sl = (d / 2 + .45) / Math.cos(ang);
+      for (const sd of [1, -1]) { [a, b] = at(0, sd * d / 4); prop(PRIM.box, a, y + .2 + hgt + rh / 2, b, sd * ang, rot, 0, w + .7, .2, sl, roofC, MAT.CLOTH); }
+      for (const sd of [1, -1]) { [a, b] = at(sd * w / 2, 0); prop(PRIM.box, a, y + .2 + hgt + rh * .3, b, 0, rot, 0, .1, rh * .6, d * .55, wallC, MAT.STONE); }
+      [a, b] = at(w * .28, -d * .2); prop(PRIM.box, a, y + hgt + rh * .7, b, 0, rot, 0, .5, 1.4, .5, hex(0x55524e), MAT.STONE);
+      for (const [lx, lz] of [[w * .3, d / 2 + .03], [-w * .3, d / 2 + .03], [w / 2 + .03, 0]]) {
+        const lit = r() < .4;
+        [a, b] = at(lx, lz);
+        const side = Math.abs(lx) > w / 2;
+        prop(PRIM.box, a, y + 1.45, b, 0, rot, 0, side ? .06 : .5, .5, side ? .5 : .06, lit ? [1, .62, .26, 1.4] : [.06, .05, .05], lit ? MAT.FIRE : MAT.BARK);
+        if (lit) W.windows.push({ x: a, y: y + 1.45, z: b, ph: r() * 10 });
+      }
+      W.addBox(x, z, w / 2 + .15, d / 2 + .15, rot, 'wall');
+    } else {
+      for (let k = 0; k < 4; k++) { const [rx, rz] = at((r() - .5) * w * 1.4, (r() - .5) * d * 1.4); prop(PRIM.rock(Math.floor(r() * 1e5)), rx, y + .2, rz, 0, r() * 6, 0, .7, .45, .6, mulc(wallC, .8), MAT.STONE); }
+      [a, b] = at((r() - .5) * w * .6, (r() - .5) * d * .6); prop(PRIM.box, a, y + .3, b, .3, rot + .7, .1, w * .7, .14, .3, beam, MAT.BARK);
+      W.addBox(x, z, w / 2 + .15, d / 2 + .15, rot, 'lowwall');
+    }
+  };
+  [[-7, -5, .25, 4.4, 3.6], [6, -7, -.35, 4, 3.4], [-9, 6, .1, 4.6, 3.8, true], [8, 6, -.25, 4.2, 3.6], [1, 12, .05, 5, 4],
+   [-15, -1, 1.45, 3.8, 3.2], [15, -1, -1.5, 4, 3.4, true], [-3, -14, 3.0, 4.4, 3.6], [11, -15, 2.6, 3.6, 3.2, true]].forEach(([dx, dz, rot, w, d, ru]) => {
+    const x = VILLAGE.x + dx, z = VILLAGE.z + dz;
+    house(x, z, Math.atan2(VILLAGE.x - x, VILLAGE.z - z) + (ru ? .4 : 0) + rot * .05, w, d, !!ru);
+  });
+  { // well
+    const y = World.h(VILLAGE.x, VILLAGE.z + 2.5);
+    prop(PRIM.cyl6, VILLAGE.x, y, VILLAGE.z + 2.5, 0, 0, 0, 1.5, .8, 1.5, hex(0x6a6660), MAT.STONE);
+    prop(PRIM.disc24, VILLAGE.x, y + .75, VILLAGE.z + 2.5, 0, 0, 0, 1.1, 1, 1.1, [.02, .02, .03], MAT.WATER);
+    for (const sd of [-1, 1]) prop(PRIM.box, VILLAGE.x + sd * .65, y + 1.2, VILLAGE.z + 2.5, 0, 0, 0, .1, 1.6, .1, hex(0x3a2a1e), MAT.BARK);
+    prop(PRIM.box, VILLAGE.x, y + 2.05, VILLAGE.z + 2.5, 0, 0, 0, 1.6, .5, .9, hex(0x4a3a2a), MAT.CLOTH);
+    W.addCircle(VILLAGE.x, VILLAGE.z + 2.5, .85, 'well');
+  }
+  for (let k = 0; k < 26; k++) { // broken fence
+    const a = k / 26 * TAU; if (r() < .35 || Math.abs(wrapAng(a - Math.PI)) < .25) continue;
+    const x = VILLAGE.x + Math.sin(a) * 17, z = VILLAGE.z + Math.cos(a) * 15;
+    if (roadDist(x, z) < 1.5) continue;
+    const y = World.h(x, z);
+    prop(PRIM.box, x, y + .5, z, (r() - .5) * .3, a, (r() - .5) * .3, .12, 1.1, .12, hex(0x3a2a1e), MAT.BARK);
+    prop(PRIM.box, x, y + .8, z, 0, a + Math.PI / 2, (r() - .5) * .2, .08, .08, 2.6, hex(0x4a3828), MAT.BARK);
+  }
+  for (let k = 0; k < 7; k++) { const a = r() * TAU, d = 4 + r() * 8, x = VILLAGE.x + Math.sin(a) * d, z = VILLAGE.z + Math.cos(a) * d; prop(PRIM.cyl6, x, World.h(x, z), z, 0, r(), r() < .3 ? 1.5 : 0, .55, .8, .55, hex(0x4a3828), MAT.BARK); }
+
+  // ----- Кістяний Пагорб: the necromancer's crypt -----
+  W.candles = [];
+  {
+    const cx = CRYPT.x - 4, cz = CRYPT.z + 2, rot = Math.PI / 2, y = World.h(cx, cz);
+    const dark = hex(0x4a4a50), darker = hex(0x2e2e34);
+    prop(PRIM.box, cx, y + .3, cz, 0, rot, 0, 9, .6, 7, darker, MAT.STONE);
+    prop(PRIM.box, cx, y + 2.8, cz, 0, rot, 0, 7.4, 4.6, 5.6, dark, MAT.STONE);
+    const ang = .5, rh = 3.4 * Math.tan(ang), sl = 3.6 / Math.cos(ang);
+    for (const sd of [1, -1]) { const [a, b] = rot2(cx, cz, rot, 0, sd * 1.5); prop(PRIM.box, a, y + 5.1 + rh / 2, b, sd * ang, rot, 0, 8, .3, sl, darker, MAT.STONE); }
+    for (const lx of [-2.6, -1, 1, 2.6]) { const [a, b] = rot2(cx, cz, rot, lx, 3.5); prop(PRIM.cyl, a, y + .6, b, 0, 0, 0, .7, 4.4, .7, dark, MAT.STONE); }
+    let [a, b] = rot2(cx, cz, rot, 0, 2.85); prop(PRIM.box, a, y + 1.6, b, 0, rot, 0, 1.8, 2.6, .1, [.01, .01, .012], MAT.BARK);
+    [a, b] = rot2(cx, cz, rot, 0, 2.9); prop(PRIM.sphere, a, y + 4.4, b, 0, rot, 0, .55, .6, .5, hex(0xb8b0a0), MAT.BONE);
+    W.addBox(cx, cz, 3.8, 2.9, rot, 'wall');
+    for (const lx of [-1.4, 1.4]) { [a, b] = rot2(cx, cz, rot, lx, 3.3); W.candles.push({ x: a, y: y + .7, z: b }); prop(PRIM.box, a, y + .45, b, 0, 0, 0, .14, .5, .14, hex(0xd8d0b8), MAT.BONE); }
+  }
+  for (let i = 0; i < 46; i++) {
+    const a = r() * TAU, d = 4 + Math.sqrt(r()) * 9, x = CRYPT.x + Math.sin(a) * d, z = CRYPT.z + Math.cos(a) * d;
+    if (dist2(x, z, CRYPT.x - 4, CRYPT.z + 2) < 6 || roadDist(x, z) < 1.4) continue;
+    const y = World.h(x, z), tilt = (r() - .5) * .5, sd = hex(0x5d616b);
+    if (r() < .18) { prop(PRIM.box, x, y + .02, z, 0, r() * 3, 0, .9, .1, 1.8, [.04, .03, .03], MAT.DIRT); prop(PRIM.box, x, y + .08, z, 0, r() * 3, 0, .5, .08, .8, hex(0xb0a898), MAT.BONE); continue; }
+    if (r() < .5) prop(PRIM.box, x, y + .5, z, 0, (r() - .5) * .4, tilt, .7, 1.2, .25, sd, MAT.STONE);
+    else { prop(PRIM.box, x, y + .7, z, 0, 0, tilt, .2, 1.6, .2, sd, MAT.STONE); prop(PRIM.box, x, y + 1.05, z, 0, 0, tilt, .9, .2, .2, sd, MAT.STONE); }
+  }
+  for (let k = 0; k < 40; k++) { // iron fence
+    const a = k / 40 * TAU; if (r() < .3 || Math.abs(wrapAng(a - Math.atan2(-56 - CRYPT.x, 82 - CRYPT.z))) < .3) continue;
+    const x = CRYPT.x + Math.sin(a) * 14, z = CRYPT.z + Math.cos(a) * 14, y = World.h(x, z);
+    prop(PRIM.box, x, y + .75, z, (r() - .5) * .25, 0, (r() - .5) * .25, .07, 1.6, .07, hex(0x3a3a40), MAT.METAL);
+    prop(PRIM.cone4, x, y + 1.55, z, 0, 0, 0, .1, .22, .1, hex(0x4a4a52), MAT.METAL);
+  }
+  for (let k = 0; k < 6; k++) { const a = k / 6 * TAU + .4, x = CRYPT.x + Math.sin(a) * 11, z = CRYPT.z + Math.cos(a) * 11; if (roadDist(x, z) > 2) tree(x, z, .9 + r() * .4, 'dead'); }
+
   // ----- altars (checkpoints) -----
   const altar = (id, name, x, z) => {
     const y = World.h(x, z);
@@ -373,6 +577,8 @@ World.build = function (onProgress) {
   altar('a2', 'Вівтар Чорного Дзеркала', 24, 30);
   altar('a3', 'Вівтар Порогу Храму', 0, -14);
   altar('a4', 'Вівтар Згаслого Місяця', 0, -70);
+  altar('a5', 'Вівтар Сірого Попелища', VILLAGE.x - 3, VILLAGE.z - 3);
+  altar('a6', 'Вівтар Кістяного Пагорба', -51, 83);
   // braziers
   const brazier = (x, z) => {
     const y = World.h(x, z);
