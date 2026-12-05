@@ -102,18 +102,28 @@ object Apps {
     }
     private val loading = HashSet<String>()
 
-    fun clearIcons() = icons.evictAll()
+    /** Зростає, коли змінюється набір готових іконок — за ним сторінки головного екрана знають, що треба перемалюватись */
+    var iconGen = 0
+        private set
+
+    fun clearIcons() { icons.evictAll(); iconGen++ }
+
+    // іконки готуємо у двох фонових потоках (а не по потоку на кожну — при відкритті списку їх були б сотні)
+    private val loader = java.util.concurrent.Executors.newFixedThreadPool(2) { r ->
+        Thread({ android.os.Process.setThreadPriority(android.os.Process.THREAD_PRIORITY_BACKGROUND); r.run() }, "mg-icon").apply { isDaemon = true }
+    }
 
     /** Іконка потрібного розміру; якщо ще не готова — null, а коли буде — onReady() */
     fun icon(app: App, size: Int, onReady: () -> Unit): Bitmap? {
         val k = app.key + "|" + size + "|" + Prefs.iconStyle + "|" + Mg.light + "|" + (if (Prefs.iconStyle == "themed") Mg.accent else 0)
         icons.get(k)?.let { return it }
         synchronized(loading) { if (!loading.add(k)) return null }
-        thread(name = "mg-icon") {
-            val bmp = try { render(app.info.getIcon(0), size, Prefs.iconStyle) } catch (_: Exception) { null }
+        val style = Prefs.iconStyle
+        loader.execute {
+            val bmp = try { render(app.info.getIcon(0), size, style) } catch (_: Exception) { null }
             ui.post {
                 synchronized(loading) { loading.remove(k) }
-                if (bmp != null) { icons.put(k, bmp); onReady() }
+                if (bmp != null) { icons.put(k, bmp); iconGen++; onReady() }
             }
         }
         return null

@@ -129,20 +129,29 @@ object Share {
         fire()
     }
 
+    /** Прийом не працює: порт 47812 зайняв інший застосунок (найчастіше — окремий Mg Share) */
+    val portBusy: Boolean get() = active && devices.isNotEmpty() && ::recv.isInitialized && !recv.running
+
     private fun refresh(my: Int) {
         val list = devices.toList()
         if (list.isEmpty()) return
+        // порт міг звільнитись (закрили окремий Mg Share) — пробуємо знову
+        if (!recv.running) { recv.start(); if (recv.running) fire() }
         val found = ShareLink.discover(store, list)
         var changed = false
+        var moved = false
         for (d in list) {
             if (!active || gen != my) return
-            found[d.id]?.let { ip -> if (d.ip != ip) { d.ip = ip; d.port = ShareLink.PC_PORT; changed = true } }
+            found[d.id]?.let { ip -> if (d.ip != ip) { d.ip = ip; d.port = ShareLink.PC_PORT; moved = true } }
             val was = d.online
+            val name = d.name
             d.online = d.ip.isNotEmpty() && ShareLink.hello(store, d)
             if (was != d.online) changed = true
+            if (name != d.name) moved = true
         }
-        store.save(list)
-        if (changed) fire()
+        // на диск — лише коли ПК змінив адресу чи назву (а не кожні 15 с)
+        if (moved) store.save(list)
+        if (changed || moved) fire()
     }
 
     // ---------------- з'єднання / забути ----------------

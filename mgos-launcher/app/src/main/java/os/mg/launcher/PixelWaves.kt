@@ -6,6 +6,7 @@ import android.graphics.Paint
 import kotlin.math.asin
 import kotlin.math.ceil
 import kotlin.math.cos
+import kotlin.math.floor
 import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.sin
@@ -138,6 +139,28 @@ class PixelWaves {
     private val HB = 12
     private val pal = Array(HB) { IntArray(L + 1) }
 
+    /**
+     * Крок між порахованими кадрами, с. NaN — як у [Ticker.waveStep]; 0 — рахувати кожен кадр.
+     * Між двома порахованими кадрами показуємо їхню суміш: клітинки плавно перетікають між рівнями
+     * яскравості, а не стрибають — хвилі виглядають плавними навіть при 15–30 «справжніх» кадрах.
+     */
+    var step = Double.NaN
+    private var fa = IntArray(0)
+    private var fb = IntArray(0)
+    private var ta = Double.NaN
+    private var sig = 0L
+
+    private fun signature(): Long {
+        var h = style.hashCode().toLong()
+        h = h * 31 + cols; h = h * 31 + rows
+        h = h * 31 + java.lang.Double.doubleToLongBits(hue0)
+        h = h * 31 + java.lang.Double.doubleToLongBits(sat0)
+        h = h * 31 + java.lang.Double.doubleToLongBits(hueLo)
+        h = h * 31 + java.lang.Double.doubleToLongBits(hueHi)
+        h = h * 31 + java.lang.Double.doubleToLongBits(fadeFrom)
+        return h * 31 + (if (light) 1 else 0)
+    }
+
     fun render(w: Int, h: Int) {
         val nc = max(1, ceil(w / cellPx).toInt())
         val nr = max(1, ceil(h / cellPx).toInt())
@@ -146,14 +169,62 @@ class PixelWaves {
             cols = nc; rows = nr
             bmp = Bitmap.createBitmap(cols, rows, Bitmap.Config.ARGB_8888)
             buf = IntArray(cols * rows)
+            fa = IntArray(cols * rows); fb = IntArray(cols * rows); ta = Double.NaN
             cells = ByteArray(cols * rows); cells2 = ByteArray(cols * rows); stepDone = -1
         }
+        val st = if (step.isNaN()) Ticker.waveStep else step
+        val now = t
+        if (st <= 0.0 || reveal < 1.0) {
+            // поява (reveal) або повна частота — рахуємо кадр напряму
+            frame(now, reveal, buf)
+            ta = Double.NaN
+        } else {
+            val tA = floor(now / st) * st
+            val key = signature()
+            if (key != sig || ta.isNaN() || tA < ta - 1e-9 || tA > ta + st * 1.5) {
+                frame(tA, 1.0, fa); frame(tA + st, 1.0, fb)       // старт або стрибок часу
+                ta = tA; sig = key
+            } else if (tA > ta + st * 0.5) {
+                val x = fa; fa = fb; fb = x                         // наступний крок: B стає A
+                frame(tA + st, 1.0, fb)
+                ta = tA
+            }
+            blend(fa, fb, ((now - ta) / st).coerceIn(0.0, 1.0), buf)
+        }
+        bmp!!.setPixels(buf, 0, cols, 0, 0, cols, rows)
+    }
+
+    /** Суміш двох кадрів. Прозорі клітинки (згасання шапки) з'являються/зникають через прозорість */
+    private fun blend(a: IntArray, b: IntArray, k: Double, out: IntArray) {
+        val kb = (k * 256).toInt().coerceIn(0, 256)
+        val ka = 256 - kb
+        for (i in out.indices) {
+            val x = a[i]
+            val y = b[i]
+            out[i] = when {
+                x == y -> x
+                x == 0 -> ((kb * 255 shr 8) shl 24) or (y and 0xFFFFFF)
+                y == 0 -> ((ka * 255 shr 8) shl 24) or (x and 0xFFFFFF)
+                else -> {
+                    val r = (((x shr 16) and 0xFF) * ka + ((y shr 16) and 0xFF) * kb) shr 8
+                    val g = (((x shr 8) and 0xFF) * ka + ((y shr 8) and 0xFF) * kb) shr 8
+                    val bl = ((x and 0xFF) * ka + (y and 0xFF) * kb) shr 8
+                    (0xFF shl 24) or (r shl 16) or (g shl 8) or bl
+                }
+            }
+        }
+    }
+
+    /** Один кадр хвиль на момент tt у масив out */
+    private fun frame(tt: Double, rev: Double, out: IntArray) {
+        val saveT = t
+        t = tt
         val hue = hueAt(t)
         val s = sat()
         val cx = cols * (0.5 + 0.35 * sin(t * 0.23))
         val cy = rows * (0.45 + 0.3 * cos(t * 0.31))
-        val rv = Mg.easeOutSoft(reveal) * 1.12
-        val dim = 0.35 + 0.65 * Mg.smooth(reveal)
+        val rv = Mg.easeOutSoft(rev) * 1.12
+        val dim = 0.35 + 0.65 * Mg.smooth(rev)
         for (b in 0 until HB) {
             val hh = hue + grad(b.toDouble() / (HB - 1))
             for (q in 0 until L) pal[b][q] = Mg.hsl(hh, s, lt((0.13 + q * 0.085) * dim))
@@ -172,22 +243,22 @@ class PixelWaves {
             val row = y * cols
             for (x in 0 until cols) {
                 val bay = (Px.BAYER[y and 3][x and 3] + 0.5) / 16.0
-                if (fade > 0 && bay < fade) { buf[row + x] = 0; continue }
+                if (fade > 0 && bay < fade) { out[row + x] = 0; continue }
                 val thr = 0.6 * fy + 0.4 * bay
-                if (thr > rv) { buf[row + x] = 0; continue }
+                if (thr > rv) { out[row + x] = 0; continue }
                 val b = min(HB - 1, x * HB / cols)
-                if (rv < 1.1 && thr > rv - 0.07) { buf[row + x] = pal[b][L]; continue }   // гребінь фронту появи
+                if (rv < 1.1 && thr > rv - 0.07) { out[row + x] = pal[b][L]; continue }   // гребінь фронту появи
                 val vq = value(x, y, fy, bay, cx, cy) + (bay - 0.5) / L
                 if (style == "eq") {
                     val k = (1 - fy)
                     val base = if (vq > 0.93) pal[b][L] else pal[b][(vq * L).toInt().coerceIn(0, L - 1)]
-                    buf[row + x] = if (light) base else Mg.mix(base, pal[b][L], (k * 0.25).toFloat())
+                    out[row + x] = if (light) base else Mg.mix(base, pal[b][L], (k * 0.25).toFloat())
                     continue
                 }
-                buf[row + x] = if (vq > 0.93) pal[b][L] else pal[b][(vq * L).toInt().coerceIn(0, L - 1)]
+                out[row + x] = if (vq > 0.93) pal[b][L] else pal[b][(vq * L).toInt().coerceIn(0, L - 1)]
             }
         }
-        bmp!!.setPixels(buf, 0, cols, 0, 0, cols, rows)
+        t = saveT
     }
 
     fun draw(c: Canvas, w: Int, h: Int) {

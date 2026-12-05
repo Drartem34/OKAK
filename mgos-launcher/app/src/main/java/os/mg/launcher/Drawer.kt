@@ -203,6 +203,10 @@ class Drawer(ctx: Context, private val host: Host) : FrameLayout(ctx) {
         private fun iconSize() = min(Mg.dp(54f), cellW * 0.6f)
 
         private val tmpR = RectF()
+        private val rowCache = object : LinkedHashMap<Int, NodeCache>(32, 0.75f, true) {
+            override fun removeEldestEntry(e: MutableMap.MutableEntry<Int, NodeCache>): Boolean =
+                (size > 24).also { if (it) e.value.drop() }
+        }
 
         override fun onDraw(c: Canvas) {
             if (scroller.computeScrollOffset()) { sy = scroller.currY.toFloat(); postInvalidateOnAnimation() }
@@ -226,16 +230,40 @@ class Drawer(ctx: Context, private val host: Host) : FrameLayout(ctx) {
                 Px.label(c, "Шукати «$it»", r.left + Mg.dp(38f), r.centerY() + Mg.sp(4.5f), 13.5f, Mg.fg(0.92f), 0, 0f, Mg.sansMedium, r.width() - Mg.dp(60f))
             }
             val dots = NotifListener.pkgs
-            val first = max(0, ((sy - actions() * (actH + Mg.dp(8f))) / rowH).toInt() - 1) * cols
-            val last = min(shown.size, first + (height / rowH).toInt() * cols + cols * 3)
-            for (i in first until last) {
-                val a = shown[i]
-                val top = iconTop(i)
+            val firstRow = max(0, ((sy - actions() * (actH + Mg.dp(8f))) / rowH).toInt() - 1)
+            val lastRow = firstRow + (height / rowH).toInt() + 3
+            val pad = Mg.dp(10f)
+            for (row in firstRow..lastRow) {
+                val i0 = row * cols
+                if (i0 >= shown.size) break
+                val i1 = min(shown.size, i0 + cols)
+                val top = iconTop(i0)
                 if (top > height || top + rowH < 0) continue
                 // іконки, що доїжджають до верхнього краю, плавно гаснуть, а не обрізаються «ножем»
-                val fade = ((top + size) / (size + Mg.dp(10f))).coerceIn(0f, 1f)
+                val fade = ((top + size) / (size + pad)).coerceIn(0f, 1f)
                 if (fade <= 0f) continue
-                Icons.draw(c, this, a, iconCx(i), top, size, true, a.pkg in dots, if (pressed == i) 0.9f else 1f, fade, cellW - Mg.dp(6f))
+                if (fade < 1f) {
+                    for (i in i0 until i1) {
+                        val a = shown[i]
+                        Icons.draw(c, this, a, iconCx(i), top, size, true, a.pkg in dots, if (pressed == i) 0.9f else 1f, fade, cellW - Mg.dp(6f))
+                    }
+                    continue
+                }
+                // повний рядок — з кешу: прокрутка лише зсуває готовий запис
+                var key = (row.toLong() * 31 + width) * 31 + java.lang.Float.floatToIntBits(size)
+                key = key * 31 + Apps.iconGen
+                key = key * 31 + NodeCache.style()
+                for (i in i0 until i1) {
+                    val a = shown[i]
+                    key = key * 31 + a.key.hashCode()
+                    key = key * 31 + (if (a.pkg in dots) 1 else 0) + (if (pressed == i) 2 else 0)
+                }
+                rowCache.getOrPut(row) { NodeCache("drawer-row") }.drawAt(c, 0f, top - pad, width, (rowH + 1).toInt(), key) { rc ->
+                    for (i in i0 until i1) {
+                        val a = shown[i]
+                        Icons.draw(rc, this, a, iconCx(i), pad, size, true, a.pkg in dots, if (pressed == i) 0.9f else 1f, 1f, cellW - Mg.dp(6f))
+                    }
+                }
             }
             if (shown.isEmpty() && calc == null) {
                 Px.label(c, "НІЧОГО НЕ ЗНАЙДЕНО", width / 2f, Mg.dp(120f), 10f, Mg.fg(0.45f), 2, 0.12f)

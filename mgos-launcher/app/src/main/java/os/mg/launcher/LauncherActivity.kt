@@ -12,12 +12,14 @@ import android.graphics.RectF
 import android.graphics.RenderEffect
 import android.graphics.Shader
 import android.net.Uri
+import android.hardware.display.DisplayManager
 import android.os.Build
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
 import android.provider.MediaStore
 import android.provider.Settings
+import android.view.Display
 import android.view.Gravity
 import android.view.View
 import android.view.ViewGroup
@@ -381,8 +383,8 @@ class LauncherActivity : Activity(), Host {
     }
 
     private fun effName() = when (Prefs.effects) {
-        0 -> "Ефекти: економ (4 кадри/с)"
-        1 -> "Ефекти: баланс (${Ticker.fps} кадри/с)"
+        0 -> "Ефекти: економ (${Ticker.fps} кадрів/с)"
+        1 -> "Ефекти: баланс (${Ticker.fps} кадрів/с)"
         else -> "Ефекти: максимум (${Ticker.fps} кадрів/с)"
     }
 
@@ -537,8 +539,22 @@ class LauncherActivity : Activity(), Host {
 
     private var shareHeld = false
 
+    // частота екрана (60/90/120 Гц) — щоб кадри анімацій лягали рівно на vsync
+    private val displayListener = object : DisplayManager.DisplayListener {
+        override fun onDisplayAdded(id: Int) {}
+        override fun onDisplayRemoved(id: Int) {}
+        override fun onDisplayChanged(id: Int) { if (id == Display.DEFAULT_DISPLAY) updateRefresh() }
+    }
+
+    private fun updateRefresh() {
+        val d = if (Build.VERSION.SDK_INT >= 30) display else @Suppress("DEPRECATION") windowManager.defaultDisplay
+        d?.let { Ticker.setRefresh(it.refreshRate) }
+    }
+
     override fun onResume() {
         super.onResume()
+        updateRefresh()
+        getSystemService(DisplayManager::class.java).registerDisplayListener(displayListener, ui)
         Ticker.paused = false
         // Mg Share: поки головний екран на екрані — ПК бачить телефон (якщо є свої пристрої й увімкнено в налаштуваннях)
         if (Prefs.shareHome && Share.devices.isNotEmpty() && !shareHeld) { shareHeld = true; Share.acquire() }
@@ -566,6 +582,7 @@ class LauncherActivity : Activity(), Host {
     override fun onPause() {
         super.onPause()
         if (shareHeld) { shareHeld = false; Share.release() }
+        getSystemService(DisplayManager::class.java).unregisterDisplayListener(displayListener)
         Ticker.paused = true
         ui.removeCallbacks(tick)
         menu.dismiss()

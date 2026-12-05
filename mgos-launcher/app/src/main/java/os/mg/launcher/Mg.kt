@@ -6,6 +6,7 @@ import android.graphics.Typeface
 import android.os.SystemClock
 import android.view.Choreographer
 import android.view.View
+import android.view.animation.AnimationUtils
 import kotlin.math.abs
 import kotlin.math.floor
 import kotlin.math.max
@@ -164,24 +165,45 @@ object Mg {
 }
 
 /**
- * Спільний «годинник анімацій» (як g_t у SYSui). Перемальовує зареєстровані в'юшки з обмеженою частотою
- * кадрів (налаштування «Ефекти»: Економ / Баланс / Макс) і лише поки домашній екран видно.
+ * Спільний «годинник анімацій» (як g_t у SYSui). Перемальовує зареєстровані в'юшки з частотою, кратною
+ * частоті екрана (60 Гц → 60/30/10 кадрів, 120 Гц → 120/60/30…), щоб кадри йшли рівно, без ривків «3-2-3».
+ * Час [t] під час кадру — момент vsync цього кадру, однаковий для всіх в'юшок, тож рух рівномірний.
+ * Піксельні хвилі рахуються рідше ([stepFps]), а між порахованими кадрами плавно змішуються (див. PixelWaves).
  */
 object Ticker : Choreographer.FrameCallback {
     private val t0 = SystemClock.uptimeMillis()
-    val t: Double get() = (SystemClock.uptimeMillis() - t0) / 1000.0
+    /** Секунди від старту. Усередині кадру — час vsync (AnimationUtils «заморожує» його на кадр) */
+    val t: Double get() = (AnimationUtils.currentAnimationTimeMillis() - t0) / 1000.0
     private val views = LinkedHashSet<View>()
     private var posted = false
-    private var lastFrame = 0L
+    private var lastFrame = 0.0
     var paused = false
         set(v) { field = v; kick() }
 
-    /** Кадри/с анімацій: Економ — 4; на слабкому залізі Баланс/Макс нижчі; енергозбереження → як Економ */
-    val fps: Int get() = if (Sys.saver) 4 else when (Prefs.effects) {
-        0 -> 4
-        1 -> if (Perf.weak) 15 else 24
+    /** Період оновлення екрана, мс (оновлюється з Display, коли телефон перемикає 60/90/120 Гц) */
+    var vsyncMs = 1000.0 / 60
+        private set
+    fun setRefresh(hz: Float) { if (hz in 20f..250f) vsyncMs = 1000.0 / hz }
+
+    /** Бажані кадри/с: Економ — 10, Баланс — 60 (слабкий телефон — 30), Макс — скільки тягне екран */
+    private val want: Int get() = if (Sys.saver) 10 else when (Prefs.effects) {
+        0 -> 10
+        1 -> if (Perf.weak) 30 else 60
+        else -> if (Perf.weak) 60 else 120
+    }
+    /** Ціла кількість vsync на кадр анімації */
+    private val div: Int get() = max(1, (1000.0 / vsyncMs / want + 0.01).toInt())   // 90 Гц і 60 → 90, а не 45
+    /** Реальні кадри/с анімацій на цьому екрані */
+    val fps: Int get() = (1000.0 / vsyncMs / div).roundToInt()
+
+    /** Скільки разів на секунду рахувати нові кадри піксельних хвиль */
+    val stepFps: Int get() = if (Sys.saver) 5 else when (Prefs.effects) {
+        0 -> 5
+        1 -> if (Perf.weak) 15 else 30
         else -> if (Perf.weak) 30 else 60
     }
+    /** Крок між порахованими кадрами хвиль, с (0 — рахувати кожен кадр) */
+    val waveStep: Double get() = if (stepFps >= fps) 0.0 else 1.0 / stepFps
 
     /** Вид, повністю закритий іншим (напр. блок годинника під шухлядою) — його анімації стоять */
     var covered: View? = null
@@ -189,11 +211,11 @@ object Ticker : Choreographer.FrameCallback {
     fun add(v: View) { if (views.add(v)) kick() }
     fun remove(v: View) { views.remove(v) }
 
-    private fun kick(delayMs: Long = 0) {
+    private fun kick(delayMs: Double = 0.0) {
         if (!posted && !paused && views.isNotEmpty()) {
             posted = true
-            // при 4–15 кадрах/с не прокидаємось на кожен vsync (60–120 разів/с), а чекаємо до наступного кадру
-            if (delayMs > 8) Choreographer.getInstance().postFrameCallbackDelayed(this, delayMs)
+            // при малій частоті не прокидаємось на кожен vsync, а спимо майже до потрібного
+            if (delayMs > 4) Choreographer.getInstance().postFrameCallbackDelayed(this, delayMs.toLong())
             else Choreographer.getInstance().postFrameCallback(this)
         }
     }
@@ -201,13 +223,18 @@ object Ticker : Choreographer.FrameCallback {
     override fun doFrame(frameTimeNanos: Long) {
         posted = false
         if (paused || views.isEmpty()) return
-        val now = frameTimeNanos / 1_000_000
-        val period = 1000L / fps
-        if (now - lastFrame >= period - 4) {
+        val now = frameTimeNanos / 1_000_000.0
+        val period = vsyncMs * div
+        // запас у чверть періоду: навіть якщо частоту екрана визначено не так, кадри лягають рівно на vsync
+        if (now - lastFrame >= period - min(period * 0.25, 6.0)) {
             lastFrame = now
             // невидимі (сховані, прозорі, під шухлядою застосунків) не перемальовуємо
             for (v in views.toList()) if (v.isShown && v.alpha > 0.01f && v !== covered) v.invalidate()
         }
-        kick(lastFrame + period - 4 - now - 8)
+        kick(lastFrame + period - now - vsyncMs * 1.5)
     }
+
+    /** Плавне наближення, що не залежить від частоти кадрів: rate — «швидкість» за секунду */
+    fun approach(cur: Double, target: Double, rate: Double, dt: Double): Double =
+        target + (cur - target) * kotlin.math.exp(-rate * dt.coerceIn(0.0, 0.25))
 }

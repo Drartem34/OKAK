@@ -129,7 +129,7 @@ class ShareSheet(ctx: Context, private val host: Host) : View(ctx) {
         waves.t = t
         c.save()
         c.translate(card.left, card.top)
-        waves.draw(c, cw.roundToInt(), (headerH + Mg.dp(20f)).roundToInt())
+        waves.draw(c, cw.roundToInt(), (headerH + Mg.dp(4f)).roundToInt())   // хвилі гаснуть до підказки, не під нею
         c.restore()
         val white = Mg.argb(1f, 245, 245, 247)
         val tr = Share.transfer
@@ -147,9 +147,10 @@ class ShareSheet(ctx: Context, private val host: Host) : View(ctx) {
         val l = card.left + pad
         val r = card.right - pad
         var y = card.top + headerH + Mg.dp(4f)
-        val hint = if (Prefs.shareHome) "Поки відкритий головний екран або це вікно — ПК бачить телефон"
+        val hint = if (Share.portBusy) "Прийом зайнятий іншим застосунком (окремий Mg Share?) — закрий його"
+            else if (Prefs.shareHome) "Поки відкритий головний екран або це вікно — ПК бачить телефон"
             else "Поки це вікно відкрите — ПК бачить телефон"
-        Px.label(c, hint, l + Mg.dp(4f), y + Mg.dp(12f), 11f, Mg.fg(0.55f), 0, 0f, Mg.sans, r - l - Mg.dp(8f))
+        Px.label(c, hint, l + Mg.dp(4f), y + Mg.dp(12f), 11f, if (Share.portBusy) Mg.accentPx(0.5, 0.66) else Mg.fg(0.55f), 0, 0f, Mg.sans, r - l - Mg.dp(8f))
         y += Mg.dp(26f)
 
         // банер «Надіслати: …»

@@ -23,8 +23,8 @@ object Prefs {
     var customHue: Int get() = sp.getInt("custom_hue", 280); set(v) = putI("custom_hue", v)
     /** Стиль піксельних шапок: waves | rain | eq | life */
     var headerStyle: String get() = str("header_style", "waves"); set(v) = put("header_style", v)
-    /** Ефекти: 0 — Економ, 1 — Баланс, 2 — Макс. На слабкому залізі за замовчуванням — Економ */
-    var effects: Int get() = sp.getInt("effects", if (Perf.weak) 0 else 1); set(v) = putI("effects", v)
+    /** Ефекти: 0 — Економ, 1 — Баланс, 2 — Макс. Частоти для слабкого заліза нижчі — див. Ticker */
+    var effects: Int get() = sp.getInt("effects", 1); set(v) = putI("effects", v)
     /** true — блок годинника закріплений на головному (відсуває іконки), false — виїжджає з бульбашки поверх іконок */
     var cardPinned: Boolean get() = sp.getBoolean("card_pinned", false); set(v) = putB("card_pinned", v)
     /** Лише для закріпленого режиму: чи був блок розгорнутий */

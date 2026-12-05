@@ -201,11 +201,16 @@ class ClockCard(ctx: Context, private val top: TopBar) : View(ctx) {
 
     // ---------------- малювання ----------------
     private val drawMr = RectF()
+    private var lastDrawT = Double.NaN
+    private var frameDt = 0.0
     private val drawBr = RectF()
 
     override fun onDraw(c: Canvas) {
         layoutParts()
         val t = Ticker.t
+        // крок часу від попереднього кадру — щоб плавні переходи не залежали від частоти кадрів
+        frameDt = if (lastDrawT.isNaN()) 0.0 else (t - lastDrawT).coerceIn(0.0, 0.25)
+        lastDrawT = t
         val vv = v.toFloat()
         val ve = vv.coerceIn(0f, 1f)
         val mr = drawMr
@@ -258,7 +263,7 @@ class ClockCard(ctx: Context, private val top: TopBar) : View(ctx) {
             c.translate(0f, -(1f - ca) * Mg.dp(18f))
             drawHeader(c)
             // перехід музика/сьогодні ↔ календар
-            calA += ((if (calMode) 1f else 0f) - calA) * 0.25f
+            calA = Ticker.approach(calA.toDouble(), if (calMode) 1.0 else 0.0, 17.0, frameDt).toFloat()
             if (abs(calA - (if (calMode) 1f else 0f)) > 0.01f) postInvalidateOnAnimation() else calA = if (calMode) 1f else 0f
             if (calA < 0.99f) {
                 c.save()
@@ -370,9 +375,9 @@ class ClockCard(ctx: Context, private val top: TopBar) : View(ctx) {
         bPlay.set(cx - Mg.dp(26f), by, cx + Mg.dp(26f), by + Mg.dp(32f))
         bPrev.set(bPlay.left - Mg.dp(48f), by + Mg.dp(2f), bPlay.left - Mg.dp(10f), by + Mg.dp(30f))
         bNext.set(bPlay.right + Mg.dp(10f), by + Mg.dp(2f), bPlay.right + Mg.dp(48f), by + Mg.dp(30f))
-        playRound += ((if (playing) 1.0 else 4.0) - playRound) * 0.2
+        playRound = Ticker.approach(playRound, if (playing) 1.0 else 4.0, 13.0, frameDt)
         if (abs(playRound - (if (playing) 1.0 else 4.0)) > 0.05) postInvalidateOnAnimation()
-        amp += ((if (playing) 2.2 else 0.0) - amp) * 0.1
+        amp = Ticker.approach(amp, if (playing) 2.2 else 0.0, 4.0, frameDt)
 
         // нерухоме: фон, обкладинка, підписи, час (раз на секунду, поки грає)
         val key = listOf(access, p?.title, p?.artist, p?.source, p?.art, len, pos / 1000, r.left, r.top, r.right, NodeCache.style())
@@ -515,22 +520,38 @@ class ClockCard(ctx: Context, private val top: TopBar) : View(ctx) {
     }
 
     /** Бари день/тиждень/рік. head=false — усе, крім пульсуючої «голови»; head=true — лише вона */
-    private fun todayBars(c: Canvas, r: RectF, t: Double, head: Boolean) {
-        val m = Calendar.getInstance().apply { timeInMillis = todSec * 1000 }
+    // частки дня/тижня/року — рахуються раз на секунду (Calendar дорогий), а «голови» барів малюються щокадру
+    private val todCal = Calendar.getInstance()
+    private val todFrac = DoubleArray(3)
+    private var todFracSec = -1L
+
+    private fun todayFractions() {
+        if (todFracSec == todSec) return
+        todFracSec = todSec
+        val m = todCal
+        m.timeInMillis = todSec * 1000
         val sod = m.get(Calendar.HOUR_OF_DAY) * 3600.0 + m.get(Calendar.MINUTE) * 60 + m.get(Calendar.SECOND)
         val wd = (m.get(Calendar.DAY_OF_WEEK) + 5) % 7
         val ydays = m.getActualMaximum(Calendar.DAY_OF_YEAR)
+        todFrac[0] = sod / 86400.0
+        todFrac[1] = (wd * 86400.0 + sod) / (7 * 86400.0)
+        todFrac[2] = ((m.get(Calendar.DAY_OF_YEAR) - 1) * 86400.0 + sod) / (ydays * 86400.0)
+    }
+
+    private val TOD_NAMES = arrayOf("ДЕНЬ", "ТИЖДЕНЬ", "РІК")
+    private val TOD_SEGS = intArrayOf(24, 7, 12)
+
+    private fun todayBars(c: Canvas, r: RectF, t: Double, head: Boolean) {
+        todayFractions()
         val cell = max(2f, Mg.dp(2.4f).roundToInt().toFloat())
         val gap = max(1f, (cell / 3f).roundToInt().toFloat())
         val brow = 3
         val labW = Mg.dp(74f)
         val pctW = Mg.dp(44f)
         for (i in 0 until 3) {
-            val (name, frac, n) = when (i) {
-                0 -> Triple("ДЕНЬ", sod / 86400.0, 24)
-                1 -> Triple("ТИЖДЕНЬ", (wd * 86400.0 + sod) / (7 * 86400.0), 7)
-                else -> Triple("РІК", ((m.get(Calendar.DAY_OF_YEAR) - 1) * 86400.0 + sod) / (ydays * 86400.0), 12)
-            }
+            val name = TOD_NAMES[i]
+            val frac = todFrac[i]
+            val n = TOD_SEGS[i]
             val cy = r.top + Mg.dp(44f) + i * Mg.dp(20f)
             if (!head) {
                 Px.label(c, name, r.left + Mg.dp(14f), cy + Mg.sp(3.2f), 8.5f, Mg.fg(0.6f), 0, 0.14f)
@@ -575,20 +596,48 @@ class ClockCard(ctx: Context, private val top: TopBar) : View(ctx) {
     }
 
     // ---------------- календар ----------------
+    // стан календаря перераховується лише при зміні дня чи місяця (Calendar на кожен кадр — зайве сміття)
+    private val calNow = Calendar.getInstance()
+    private val calF = Calendar.getInstance()
+    private var calDay = -1
+    private var calStateOff = Int.MIN_VALUE
+    private var calTitleS = ""
+    private var calTitleW = 0f
+    private var calFirst = 0
+    private var calDim = 30
+    private var calPDim = 30
+
+    private fun calState() {
+        calNow.timeInMillis = System.currentTimeMillis()
+        val day = calNow.get(Calendar.YEAR) * 1000 + calNow.get(Calendar.DAY_OF_YEAR)
+        if (day == calDay && calOff == calStateOff) return
+        calDay = day; calStateOff = calOff
+        calF.timeInMillis = calNow.timeInMillis
+        calF.set(Calendar.DAY_OF_MONTH, 1)
+        calF.add(Calendar.MONTH, calOff - 1)
+        calPDim = calF.getActualMaximum(Calendar.DAY_OF_MONTH)
+        calF.add(Calendar.MONTH, 1)
+        calDim = calF.getActualMaximum(Calendar.DAY_OF_MONTH)
+        calFirst = (calF.get(Calendar.DAY_OF_WEEK) + 5) % 7
+        calTitleS = MON[calF.get(Calendar.MONTH)] + " " + calF.get(Calendar.YEAR)
+        calTitleW = Px.measure(calTitleS, 12f, Mg.mono, 0.1f)
+    }
+
     private val bCalL = RectF()
     private val bCalR = RectF()
     private val calTitle = RectF()
 
     private fun drawCal(c: Canvas, t: Double) {
         val r = cal
-        val f = Calendar.getInstance().apply { set(Calendar.DAY_OF_MONTH, 1); add(Calendar.MONTH, calOff) }
-        val title = MON[f.get(Calendar.MONTH)] + " " + f.get(Calendar.YEAR)
-        val tw = Px.measure(title, 12f, Mg.mono, 0.1f)
+        calState()
+        val f = calF
+        val now = calNow
+        val title = calTitleS
+        val tw = calTitleW
         calTitle.set(r.left, r.top, r.left + Mg.dp(16f) + tw + Mg.dp(10f), r.top + Mg.dp(44f))
         bCalR.set(r.right - Mg.dp(14f) - Mg.dp(30f), r.top + Mg.dp(12f), r.right - Mg.dp(14f), r.top + Mg.dp(36f))
         bCalL.set(bCalR.left - Mg.dp(36f), bCalR.top, bCalR.left - Mg.dp(6f), bCalR.bottom)
-        val now = Calendar.getInstance()
-        val key = listOf(calOff, now.get(Calendar.YEAR) * 1000 + now.get(Calendar.DAY_OF_YEAR), r.left, r.top, r.right, r.bottom, NodeCache.style())
+        val key = listOf(calOff, calDay, r.left, r.top, r.right, r.bottom, NodeCache.style())
         calCache.draw(c, r.left, r.top, r.right, r.bottom, key) { cc ->
             Px.round(cc, r, Mg.dp(16f), Mg.blockBg(), Mg.blockBorder())
             Px.label(cc, title, r.left + Mg.dp(16f), r.top + Mg.dp(28f), 12f, Mg.fg(0.95f), 0, 0.1f)
@@ -604,10 +653,9 @@ class ClockCard(ctx: Context, private val top: TopBar) : View(ctx) {
 
     /** Сітка днів. today=false — усе, крім сьогоднішнього дня; today=true — лише він (з живим переливом) */
     private fun calGrid(c: Canvas, r: RectF, f: Calendar, now: Calendar, t: Double, today: Boolean) {
-        val first = (f.get(Calendar.DAY_OF_WEEK) + 5) % 7
-        val dim = f.getActualMaximum(Calendar.DAY_OF_MONTH)
-        val pf = (f.clone() as Calendar).apply { add(Calendar.MONTH, -1) }
-        val pdim = pf.getActualMaximum(Calendar.DAY_OF_MONTH)
+        val first = calFirst
+        val dim = calDim
+        val pdim = calPDim
         val gx = r.left + Mg.dp(8f)
         val gw = r.width() - Mg.dp(16f)
         val cw = gw / 7f
@@ -740,7 +788,12 @@ class ClockCard(ctx: Context, private val top: TopBar) : View(ctx) {
                 val f = ((x - waveR.left) / waveR.width()).coerceIn(0f, 1f)
                 p.seek((p.length * f).toLong())
             } else if (!access) onNeedAccess()
-            "music" -> if (!access) onNeedAccess()
+            "music" -> if (!access) onNeedAccess() else if (p != null) {
+                // тап по назві треку — відкрити сам плеєр
+                context.packageManager.getLaunchIntentForPackage(p.pkg)?.let {
+                    runCatching { context.startActivity(it.addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)) }
+                }
+            }
             "focus" -> if (Focus.active) Focus.stop(context) else { Focus.start(context, 25); onFocusStarted() }
             "break" -> { Focus.start(context, 5); onFocusStarted() }
         }

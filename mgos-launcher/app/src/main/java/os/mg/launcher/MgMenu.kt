@@ -78,6 +78,8 @@ class MgMenu(ctx: Context) : View(ctx) {
     private fun rowTop(i: Int): Float =
         card.top + Mg.dp(6f) + headH + i * rowH + if (shortcuts in 1 until items.size && i >= shortcuts) Mg.dp(9f) else 0f
 
+    private val rowR = RectF()
+
     override fun onDraw(c: Canvas) {
         if (prog <= 0f) return
         c.drawColor(Mg.argb(0.18f * prog, 0, 0, 0))
@@ -94,7 +96,7 @@ class MgMenu(ctx: Context) : View(ctx) {
         for (i in items.indices) {
             val it = items[i]
             val t = rowTop(i)
-            val r = RectF(card.left + Mg.dp(6f), t, card.right - Mg.dp(6f), t + rowH)
+            val r = rowR.apply { set(card.left + Mg.dp(6f), t, card.right - Mg.dp(6f), t + rowH) }
             if (pressed == i) Px.round(c, r, Mg.dp(12f), Mg.ink(0.08f))
             val col = if (it.danger) Mg.hsl(2.0, 0.7, if (Mg.light) 0.45 else 0.66) else Mg.fg(0.92f)
             val d = it.drawable

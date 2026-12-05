@@ -33,6 +33,24 @@ class NodeCache(name: String = "mg") {
         c.drawRenderNode(node)
     }
 
+    /**
+     * Те саме, але запис — у власних координатах (0,0 — лівий верх), а малюється зі зсувом (x, y):
+     * для рядків, що їдуть при прокрутці, — зсув не змушує перезаписувати.
+     */
+    fun drawAt(c: Canvas, x: Float, y: Float, w: Int, h: Int, key: Any, block: (Canvas) -> Unit) {
+        c.save()
+        c.translate(x, y)
+        if (!c.isHardwareAccelerated || w <= 0 || h <= 0) { block(c); c.restore(); return }
+        if (key != this.key || !node.hasDisplayList() || node.left != 0 || node.top != 0 || node.width != w || node.height != h) {
+            node.setPosition(0, 0, w, h)
+            val rc = node.beginRecording(w, h)
+            try { block(rc) } finally { node.endRecording() }
+            this.key = key
+        }
+        c.drawRenderNode(node)
+        c.restore()
+    }
+
     fun drop() { key = null; node.discardDisplayList() }
 
     companion object {

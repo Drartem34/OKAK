@@ -13,6 +13,7 @@ import android.view.ViewConfiguration
 import android.view.animation.DecelerateInterpolator
 import kotlin.math.abs
 import kotlin.math.ceil
+import kotlin.math.floor
 import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.roundToInt
@@ -103,33 +104,78 @@ class HomeGrid(ctx: Context, private val host: Host) : View(ctx) {
 
     private val tp = PointF()
 
+    private var lastDrawT = Double.NaN
+    // готові сторінки: під час гортання GPU просто зсуває їх, а не перемальовує десятки іконок із тінню підписів
+    private val pageCache = ArrayList<NodeCache>()
+
     override fun onDraw(c: Canvas) {
         if (width == 0) return
-        val size = iconSize()
+        val now = Ticker.t
+        val dt = if (lastDrawT.isNaN()) 1.0 / 60 else (now - lastDrawT).coerceIn(0.0, 0.1)
+        lastDrawT = now
+        // 1) позиції іконок (плавно їдуть після перестановки)
         var moving = false
-        c.save()
-        c.translate(-scroll, 0f)
-        val dots = NotifListener.pkgs
-        val first = (scroll / width).toInt() - 1
+        val first = floor(scroll / width).toInt() - 1
         for (i in items.indices) {
             val pg = i / perPage
             if (pg < first || pg > first + 2) continue
             val key = items[i]
-            val app = Apps[key] ?: continue
             target(i, tp)
             val p = pos.getOrPut(key) { PointF(tp.x, tp.y) }
             if (abs(p.x - tp.x) > 0.5f || abs(p.y - tp.y) > 0.5f) {
-                p.x += (tp.x - p.x) * 0.28f
-                p.y += (tp.y - p.y) * 0.28f
+                p.x = Ticker.approach(p.x.toDouble(), tp.x.toDouble(), 20.0, dt).toFloat()
+                p.y = Ticker.approach(p.y.toDouble(), tp.y.toDouble(), 20.0, dt).toFloat()
                 moving = true
             } else p.set(tp)
+        }
+        // 2) видимі сторінки: одна, або дві під час гортання
+        c.save()
+        c.translate(-scroll, 0f)
+        val p0 = floor(scroll / width).toInt()
+        val live = moving || hidden != null
+        val dots = NotifListener.pkgs
+        for (pg in p0..p0 + 1) {
+            if (pg < 0 || pg >= pages) continue
+            if (pg == p0 + 1 && scroll <= p0 * width.toFloat()) continue
+            if (live) { drawPage(c, pg, dots); continue }
+            while (pageCache.size <= pg) pageCache += NodeCache("home-page")
+            pageCache[pg].draw(c, pg * width.toFloat(), 0f, (pg + 1) * width.toFloat(), height.toFloat(), pageKey(pg, dots)) { drawPage(it, pg, dots) }
+        }
+        c.restore()
+        if (moving) postInvalidateOnAnimation()
+    }
+
+    /** Від чого залежить картинка сторінки: набір іконок, крапки, натиснута, розміри, тема, готовність іконок */
+    private fun pageKey(pg: Int, dots: Set<String>): Long {
+        var h = pg.toLong()
+        h = h * 31 + width; h = h * 31 + height
+        h = h * 31 + java.lang.Float.floatToIntBits(cellW); h = h * 31 + java.lang.Float.floatToIntBits(cellH)
+        h = h * 31 + (if (Prefs.labels) 1 else 0)
+        h = h * 31 + Apps.iconGen
+        h = h * 31 + System.identityHashCode(Apps.list)
+        h = h * 31 + NodeCache.style()
+        val end = min(items.size, (pg + 1) * perPage)
+        for (i in pg * perPage until end) {
+            val key = items[i]
+            h = h * 31 + key.hashCode()
+            val a = Apps[key]
+            h = h * 31 + (if (a != null && a.pkg in dots) 1 else 0) + (if (key == pressedKey) 2 else 0)
+        }
+        return h
+    }
+
+    private fun drawPage(c: Canvas, pg: Int, dots: Set<String>) {
+        val size = iconSize()
+        val end = min(items.size, (pg + 1) * perPage)
+        for (i in pg * perPage until end) {
+            val key = items[i]
             if (key == hidden) continue
+            val app = Apps[key] ?: continue
+            val p = pos[key] ?: continue
             val sc = if (key == pressedKey) 0.9f else 1f
             Icons.draw(c, this, app, p.x, p.y + (cellH - size - (if (Prefs.labels) Mg.dp(22f) else 0f)) / 2f - Mg.dp(4f), size,
                 Prefs.labels, app.pkg in dots, sc, 1f, cellW - Mg.dp(6f))
         }
-        c.restore()
-        if (moving) postInvalidateOnAnimation()
     }
 
     private fun iconRect(i: Int, out: RectF) {
