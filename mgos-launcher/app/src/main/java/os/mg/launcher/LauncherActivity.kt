@@ -102,6 +102,7 @@ class LauncherActivity : Activity(), Host {
         if (!Prefs.welcomed) showWelcome()
         root.post {
             card.popover = !Prefs.cardPinned
+            // спливаючий блок завжди стартує схованим — виїжджає по тапу на бульбашку годинника
             if (Prefs.cardOpen && Prefs.cardPinned) card.setOpenNow(true)
         }
     }
@@ -172,7 +173,7 @@ class LauncherActivity : Activity(), Host {
 
     // ---------------- зв'язки ----------------
     private fun wire() {
-        topBar.onClock = { card.toggle(); Prefs.cardOpen = card.open }
+        topBar.onClock = { menu.dismiss(); card.toggle(); if (!card.popover) Prefs.cardOpen = card.open }
         topBar.onRight = { openCC() }
         topBar.onRightLong = { Sys.expandQuickSettings(this) }
         topBar.onPage = { grid.goTo(it) }
@@ -249,7 +250,7 @@ class LauncherActivity : Activity(), Host {
             MgMenu.Item("image", "Шпалери") { pickWallpaper() },
             MgMenu.Item("star", "Живі шпалери mgOS Pixel") { setLiveWallpaper() },
             MgMenu.Item(if (Mg.light) "moon" else "sun", if (Mg.light) "Темна тема" else "Світла тема") { toggleTheme() },
-            MgMenu.Item("clock", if (card.open) "Згорнути блок годинника" else "Розгорнути блок годинника") { card.toggle(); Prefs.cardOpen = card.open },
+            MgMenu.Item("clock", if (card.open) "Сховати блок годинника" else "Показати блок годинника") { card.toggle(); if (!card.popover) Prefs.cardOpen = card.open },
             MgMenu.Item("gear", "Налаштування mgOS") { openSettings() })
         menu.show("mgOS", r, items)
     }
@@ -331,6 +332,7 @@ class LauncherActivity : Activity(), Host {
     // ---------------- центр керування ----------------
     private fun openCC() {
         menu.dismiss()
+        if (card.popover) card.close()
         cc.open()
     }
 
@@ -498,7 +500,7 @@ class LauncherActivity : Activity(), Host {
             "dock_border", "dock_stats" -> dock.invalidate()
             "card_pinned" -> {
                 card.popover = !Prefs.cardPinned
-                card.onMorph(if (card.open) 1f else 0f)
+                if (card.popover) card.setOpenNow(false) else card.setOpenNow(Prefs.cardOpen)
             }
             "effects" -> { lastBlur = -1; cc.invalidate() }
         }
@@ -526,6 +528,18 @@ class LauncherActivity : Activity(), Host {
         welcome?.invalidate()
     }
 
+    override fun onWindowFocusChanged(hasFocus: Boolean) {
+        super.onWindowFocusChanged(hasFocus)
+        // після повернення із застосунку статус-бар знову ховаємо (якщо так налаштовано)
+        if (hasFocus && !Prefs.statusBar) applyBars()
+    }
+
+    override fun onStop() {
+        super.onStop()
+        // відкрили застосунок — повертаємось на чистий головний екран
+        if (card.popover && card.open) card.setOpenNow(false)
+    }
+
     override fun onPause() {
         super.onPause()
         Ticker.paused = true
@@ -539,11 +553,13 @@ class LauncherActivity : Activity(), Host {
         if (Intent.ACTION_MAIN == intent.action && hasWindowFocus()) {
             var closed = false
             if (menu.showing) { menu.dismiss(); closed = true }
+            if (card.popover && card.open) { card.close(); closed = true }
             if (cc.isOpen || cc.progress > 0f) { cc.close(); closed = true }
             if (drawerP > 0f) { setDrawer(false); closed = true }
             if (!closed) grid.goTo(0)
         } else {
             menu.dismiss(); cc.close(); setDrawer(false, false)
+            if (card.popover) card.setOpenNow(false)
         }
     }
 
@@ -554,7 +570,7 @@ class LauncherActivity : Activity(), Host {
             menu.showing -> menu.dismiss()
             cc.isOpen || cc.progress > 0f -> cc.close()
             drawerP > 0f -> setDrawer(false)
-            card.popover && card.open -> { card.close(); Prefs.cardOpen = false }
+            card.popover && card.open -> card.close()
             else -> grid.goTo(0)
         }
     }

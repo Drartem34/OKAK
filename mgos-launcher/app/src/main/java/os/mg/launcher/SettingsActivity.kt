@@ -82,7 +82,7 @@ class SettingsActivity : Activity() {
         }) { Prefs.iconStyle = next(listOf("orig", "themed", "pixel"), Prefs.iconStyle); Apps.clearIcons() }
 
         section("ГОЛОВНИЙ ЕКРАН")
-        row("Блок годинника", "Закріплений — відсуває іконки; спливаючий — поверх, як на ПК", {
+        row("Блок годинника", "Спливаючий — виїжджає з бульбашки годинника поверх іконок; закріплений — відсуває іконки", {
             if (Prefs.cardPinned) "ЗАКРІПЛЕНИЙ" else "СПЛИВАЮЧИЙ"
         }) { Prefs.cardPinned = !Prefs.cardPinned }
         row("Колонки", "Іконок у рядку на головному і в списку", { Prefs.cols.toString() }) { Prefs.cols = if (Prefs.cols == 4) 5 else 4 }

@@ -25,14 +25,16 @@ object Prefs {
     var headerStyle: String get() = str("header_style", "waves"); set(v) = put("header_style", v)
     /** Ефекти: 0 — Економ, 1 — Баланс, 2 — Макс */
     var effects: Int get() = sp.getInt("effects", 1); set(v) = putI("effects", v)
-    /** true — блок годинника закріплений на головному (відсуває іконки), false — спливає поверх */
-    var cardPinned: Boolean get() = sp.getBoolean("card_pinned", true); set(v) = putB("card_pinned", v)
-    var cardOpen: Boolean get() = sp.getBoolean("card_open", true); set(v) = putB("card_open", v)
+    /** true — блок годинника закріплений на головному (відсуває іконки), false — виїжджає з бульбашки поверх іконок */
+    var cardPinned: Boolean get() = sp.getBoolean("card_pinned", false); set(v) = putB("card_pinned", v)
+    /** Лише для закріпленого режиму: чи був блок розгорнутий */
+    var cardOpen: Boolean get() = sp.getBoolean("card_open", false); set(v) = putB("card_open", v)
     var cols: Int get() = sp.getInt("cols", 4); set(v) = putI("cols", v)
     var labels: Boolean get() = sp.getBoolean("labels", true); set(v) = putB("labels", v)
     /** Іконки: orig | themed | pixel */
     var iconStyle: String get() = str("icon_style", "orig"); set(v) = put("icon_style", v)
-    var statusBar: Boolean get() = sp.getBoolean("status_bar", true); set(v) = putB("status_bar", v)
+    /** Системний статус-бар над топбаром mgOS (за замовчуванням схований — інакше час і батарея двічі) */
+    var statusBar: Boolean get() = sp.getBoolean("status_bar", false); set(v) = putB("status_bar", v)
     /** Рамка доку: accent | subtle */
     var dockBorder: String get() = str("dock_border", "subtle"); set(v) = put("dock_border", v)
     var dockStats: Boolean get() = sp.getBoolean("dock_stats", true); set(v) = putB("dock_stats", v)

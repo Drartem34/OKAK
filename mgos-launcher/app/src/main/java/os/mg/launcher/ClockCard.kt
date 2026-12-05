@@ -37,7 +37,9 @@ class ClockCard(ctx: Context, private val top: TopBar) : View(ctx) {
     var onMorph: (Float) -> Unit = {}
     var onNeedAccess: () -> Unit = {}
     var onOpenCalendarApp: () -> Unit = {}
-    var popover = false          // режим «спливаючого» блоку (не закріплений на головному)
+    /** Режим «спливаючого» блоку: виїжджає з бульбашки поверх іконок, тап поза ним — сховати */
+    var popover = false
+        set(v) { if (field != v) { field = v; requestLayout(); invalidate() } }
 
     private val waves = PixelWaves()
     private var v = 0.0                  // 0 — бульбашка, 1 — блок
@@ -190,7 +192,9 @@ class ClockCard(ctx: Context, private val top: TopBar) : View(ctx) {
     private val inv: () -> Unit = { invalidate() }
 
     override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
-        setMeasuredDimension(MeasureSpec.getSize(widthMeasureSpec), (cardTop + cardH + Mg.dp(4f)).roundToInt())
+        // спливаючий займає весь екран: так ловимо тап поза блоком і малюємо легке затемнення
+        val h = if (popover) MeasureSpec.getSize(heightMeasureSpec) else (cardTop + cardH + Mg.dp(4f)).roundToInt()
+        setMeasuredDimension(MeasureSpec.getSize(widthMeasureSpec), h)
     }
 
     fun requestCardLayout() { requestLayout(); invalidate() }
@@ -204,6 +208,7 @@ class ClockCard(ctx: Context, private val top: TopBar) : View(ctx) {
         val mr = RectF()
         morphRect(mr)
         val rad = Mg.lerp(Mg.dp(10f), Mg.dp(24f), ve).coerceAtMost(min(mr.width(), mr.height()) / 2)
+        if (popover && ve > 0f) c.drawColor(Mg.argb(0.3f * ve, 0, 0, 0))
         // фон
         Px.p.style = Paint.Style.FILL
         Px.p.color = Mg.mix(Mg.pillBg(), Mg.cardBg(), ve)
@@ -246,6 +251,8 @@ class ClockCard(ctx: Context, private val top: TopBar) : View(ctx) {
         if (ca > 0.01f) {
             val layer = ca < 0.99f
             if (layer) c.saveLayerAlpha(card.left, card.top - Mg.dp(4f), card.right, card.bottom + Mg.dp(4f), (ca * 255).roundToInt())
+            c.save()
+            c.translate(0f, -(1f - ca) * Mg.dp(18f))
             drawHeader(c, t)
             // перехід музика/сьогодні ↔ календар
             calA += ((if (calMode) 1f else 0f) - calA) * 0.25f
@@ -265,6 +272,7 @@ class ClockCard(ctx: Context, private val top: TopBar) : View(ctx) {
                 alphaLayer(c, calA) { drawCal(c, t) }
                 c.restore()
             }
+            c.restore()
             if (layer) c.restore()
         }
         c.restore()
@@ -596,13 +604,14 @@ class ClockCard(ctx: Context, private val top: TopBar) : View(ctx) {
     override fun onTouchEvent(e: MotionEvent): Boolean {
         when (e.actionMasked) {
             MotionEvent.ACTION_DOWN -> {
-                if (!open || v < 0.9) return false
+                if (!open) return false
                 val mr = RectF()
                 morphRect(mr)
                 if (!mr.contains(e.x, e.y)) {
                     if (popover) { close(); return true }
                     return false
                 }
+                if (v < 0.9) return popover
                 downX = e.x; downY = e.y
                 tracking = true
                 pressedPart = partAt(e.x, e.y)

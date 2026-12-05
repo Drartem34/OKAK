@@ -44,7 +44,6 @@ class Drawer(ctx: Context, private val host: Host) : FrameLayout(ctx) {
 
     init {
         setWillNotDraw(false)
-        clipChildren = false
         search.apply {
             background = null
             hint = "Пошук застосунків, обчислення, інтернет"
@@ -201,6 +200,8 @@ class Drawer(ctx: Context, private val host: Host) : FrameLayout(ctx) {
             val size = iconSize()
             val r = RectF()
             var ai = 0
+            // сітка не залазить на шапку й поле пошуку
+            c.clipRect(0f, 0f, width.toFloat(), height.toFloat())
             calc?.let {
                 actRect(ai++, r)
                 Px.button(c, r, Px.PRIMARY, pressed == -2, 1.0)
@@ -221,7 +222,10 @@ class Drawer(ctx: Context, private val host: Host) : FrameLayout(ctx) {
                 val a = shown[i]
                 val top = iconTop(i)
                 if (top > height || top + rowH < 0) continue
-                Icons.draw(c, this, a, iconCx(i), top, size, true, a.pkg in dots, if (pressed == i) 0.9f else 1f, 1f, cellW - Mg.dp(6f))
+                // іконки, що доїжджають до верхнього краю, плавно гаснуть, а не обрізаються «ножем»
+                val fade = ((top + size) / (size + Mg.dp(10f))).coerceIn(0f, 1f)
+                if (fade <= 0f) continue
+                Icons.draw(c, this, a, iconCx(i), top, size, true, a.pkg in dots, if (pressed == i) 0.9f else 1f, fade, cellW - Mg.dp(6f))
             }
             if (shown.isEmpty() && calc == null) {
                 Px.label(c, "НІЧОГО НЕ ЗНАЙДЕНО", width / 2f, Mg.dp(120f), 10f, Mg.fg(0.45f), 2, 0.12f)
