@@ -83,6 +83,10 @@ body.touch #minimap{display:none}
 #hint{position:absolute;left:50%;top:max(14px,env(safe-area-inset-top));transform:translate(-50%,-8px);max-width:min(560px,88vw);padding:8px 14px;background:var(--panel);border:1px solid rgba(255,138,61,.4);font-size:13px;text-align:center;opacity:0;transition:opacity .35s,transform .35s}
 #hint.on{opacity:1;transform:translate(-50%,0)}
 #hint b{color:var(--ember);font-weight:400;margin-right:8px}
+#voSub{position:absolute;left:50%;bottom:calc(max(16px,env(safe-area-inset-bottom)) + 108px);transform:translateX(-50%);max-width:min(640px,70vw);text-align:center;font-size:16px;line-height:1.45;color:#e8e2d8;text-shadow:0 0 6px #000,0 0 12px #000,0 0 3px #000;opacity:0;transition:opacity .5s;pointer-events:none;z-index:6}
+#voSub.on{opacity:1}
+#voSub b{display:block;font-size:11px;letter-spacing:.2em;text-transform:uppercase;color:#c9a46a;margin-bottom:3px}
+body.touch #voSub{font-size:13px;bottom:auto;top:calc(max(14px,env(safe-area-inset-top)) + 168px);max-width:76vw}
 #lootFeed{position:absolute;right:max(18px,env(safe-area-inset-right));bottom:calc(max(16px,env(safe-area-inset-bottom)) + 74px);display:flex;flex-direction:column;align-items:flex-end;gap:3px;font-size:13px;text-shadow:0 0 6px #000,0 0 10px #000}
 #lootFeed div{transition:opacity .6s,transform .6s}
 #lootFeed .out{opacity:0;transform:translateX(12px)}
@@ -250,6 +254,7 @@ body.touch #net{top:calc(max(14px,env(safe-area-inset-top)) + 4px);right:80px}
   <div id="quest" class="hide"></div>
   <div id="hint"></div>
   <div id="lootFeed"></div>
+  <div id="voSub"></div>
   <div id="saveInd">◈ збережено</div>
   <div class="slots" id="slots"></div>
   <div id="ash"><div id="ashGain"></div><span id="ashN">0</span><small>попіл</small></div>
@@ -305,6 +310,8 @@ body.touch #net{top:calc(max(14px,env(safe-area-inset-top)) + 4px);right:80px}
 <script src="js/actors.js"></script>
 <script src="js/combat.js"></script>
 <script src="js/ui.js"></script>
+<script src="js/vo-index.js"></script>
+<script src="js/vo.js"></script>
 <script src="js/intro.js"></script>
 <script src="js/rpg.js"></script>
 <script src="js/rpgui.js"></script>

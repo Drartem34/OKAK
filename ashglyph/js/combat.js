@@ -96,6 +96,10 @@ FX.sparks = function (x, y, z, n = 16, col = [1, .85, .4]) {
 FX.ember = function (x, y, z) {
   FX.add({ x, y, z, vx: rnd(-.4, .4), vy: rnd(.8, 2), vz: rnd(-.4, .4), life: rnd(.4, 1), col: [1, rnd(.35, .6), .1], emis: 2.5, mat: MAT.FIRE, glyph: 0, drag: .5 });
 };
+FX.splash = function (x, y, z) {
+  for (let i = 0; i < 70; i++) { const a = rnd(0, TAU), v = rnd(1.5, 6); FX.add({ x: x + rnd(-.4, .4), y: y + .1, z: z + rnd(-.4, .4), vx: Math.sin(a) * v * .45, vy: rnd(3, 9), vz: Math.cos(a) * v * .45, life: rnd(.6, 1.4), col: [.7, .82, .92], emis: .6, glyph: S_(pick(['~', '°', '·', '*', 'o'])), grav: 14, drag: .4 }); }
+  for (let i = 0; i < 3; i++) FX.rings.push({ x, y: y + .05, z, r0: .3, r1: 2.5 + i * 1.8, t: -i * .18, dur: .9 + i * .25, col: [.6, .75, .9], emis: 1, mat: MAT.SYM });
+};
 FX.dust = function (x, y, z) {
   for (let i = 0; i < 2; i++) FX.add({ x: x + rnd(-.2, .2), y: y + .05, z: z + rnd(-.2, .2), vx: rnd(-.6, .6), vy: rnd(.2, .6), vz: rnd(-.6, .6), life: .5, col: [.45, .42, .38], emis: 0, glyph: S_('.'), drag: 2 });
 };

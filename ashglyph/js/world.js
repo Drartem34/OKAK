@@ -3,8 +3,10 @@
 //  ASHGLYPH — world: terrain, regions, props, colliders
 // ============================================================
 
-const WORLD_HALF = 120;
+const WORLD_HALF = 140;
 const WATER_Y = -0.55;
+const SEA_Y = -8;   // the Moonless Sea below the cliffs
+const COAST = 108;     // nominal brink of the sea cliffs (rounded-square island)
 
 const REGIONS = [
   { id: 'meadow', name: 'Луки Пробудження', sub: 'там, де згасли перші руни', x: 0, z: 88, r: 32 },
@@ -39,11 +41,22 @@ function roadDist(x, z) {
 }
 function lakeVal(x, z) { const dx = (x - LAKE.x) / LAKE.rx, dz = (z - LAKE.z) / LAKE.rz; return Math.sqrt(dx * dx + dz * dz) + (fbm(x * .08, z * .08, 2) - .5) * .35; }
 function onBridge(x, z) { return x > BRIDGE.x0 - 1 && x < BRIDGE.x1 + 1 && Math.abs(z - BRIDGE.z) < BRIDGE.w; }
+// signed distance-ish to the brink of the sea cliffs: < 0 on the island, > 0 over the drop.
+// The coastline only ever bulges outward from COAST, so nothing placed inside |x|,|z| < 102 falls into the sea.
+function coastD(x, z) {
+  const ax = Math.abs(x), az = Math.abs(z), K = 94;
+  if (ax < 100 && az < 100 && (ax < K || az < K)) return Math.max(ax, az) - 130; // deep inland: skip the noise
+  const e = (ax > K && az > K) ? K + Math.hypot(ax - K, az - K) : Math.max(ax, az);
+  const R = COAST + fbm(x * .021 + 31, z * .021 - 17, 3) * 10 + 20 * Math.exp(-((x - CRATER.x) ** 2 + (z - CRATER.z) ** 2) / 900);
+  return e - R;
+}
 
 // height function
 function terrainH(x, z) {
   let h = (fbm(x * .025 + 3, z * .025 - 7, 4) - .5) * 7;
   h += (fbm(x * .09, z * .09, 2) - .5) * 1.2;
+  // rolling hills and rocky knolls in the wilds (roads and settlements flatten them again below)
+  h += Math.max(0, fbm(x * .042 - 11, z * .042 + 5, 3) - .5) * 27;
   const rd = roadDist(x, z);
   h = lerp(h * .25, h, smooth(2, 9, rd));
   // ruins plateau
@@ -65,9 +78,18 @@ function terrainH(x, z) {
     const gap = z > CRATER.z + 8 ? smooth(3.5, 8, Math.abs(x)) : 1; // entry gap to the south
     h = lerp(-.6, h, smooth(CRATER.r - 1, CRATER.r + 4, dc)) + rim * gap;
   }
-  // world border mountains
-  const e = Math.max(Math.abs(x), Math.abs(z));
-  h += smooth(WORLD_HALF - 22, WORLD_HALF - 2, e) * 14 * (.6 + fbm(x * .05, z * .05, 2) * .8);
+  // headlands rise toward the brink, then the sea cliffs drop into the Moonless Sea
+  const cd = coastD(x, z);
+  if (cd > -22) {
+    h += smooth(-20, -3, cd) * (1.2 + fbm(x * .05 + 4, z * .05 - 3, 2) * 5);
+    if (cd > -.5) {
+      const t = smooth(-.3, 2.6, cd);
+      let bed = SEA_Y - 4;
+      const st = fbm(x * .1 + 5, z * .1 + 9, 2); // sea stacks standing off the coast
+      if (st > .62) bed = lerp(bed, SEA_Y + 1.5 + (st - .62) * 55, smooth(.62, .67, st) * smooth(4.5, 7, cd));
+      h = lerp(h, bed, t) + (fbm(x * .45, z * .45, 2) - .5) * 7 * t * (1 - t);
+    }
+  }
   return h;
 }
 
@@ -111,7 +133,7 @@ World._addCol = function (c) {
 };
 World.nearCols = function (x, z) { return World.grid.get(Math.floor(x / World.GS) * 1000 + Math.floor(z / World.GS)) || []; };
 // push circle (x,z,r) out of colliders; returns [x,z]
-World.resolve = function (x, z, r, gateOpen) {
+World.resolve = function (x, z, r, gateOpen, edgeOK) {
   for (let it = 0; it < 2; it++) {
     const cs = World.nearCols(x, z);
     for (const c of cs) {
@@ -142,8 +164,15 @@ World.resolve = function (x, z, r, gateOpen) {
       const k = (l + (.92 - lv)) / l; x = LAKE.x + dx * k * LAKE.rx; z = LAKE.z + dz * k * LAKE.rz;
     }
   }
-  // world bounds
-  const lim = WORLD_HALF - 16;
+  // sea cliffs: nobody but the player may step over the brink (the player falls, see Player.update)
+  if (!edgeOK && (Math.abs(x) > 99 || Math.abs(z) > 99)) {
+    const d = coastD(x, z), lim = -.8 - r;
+    if (d > lim) {
+      const e = .5, gx = coastD(x + e, z) - coastD(x - e, z), gz = coastD(x, z + e) - coastD(x, z - e), gl = Math.hypot(gx, gz) || 1;
+      x -= gx / gl * (d - lim); z -= gz / gl * (d - lim);
+    }
+  }
+  const lim = WORLD_HALF - 6;
   x = clamp(x, -lim, lim); z = clamp(z, -lim, lim);
   return [x, z];
 };
@@ -189,6 +218,14 @@ World.build = function (onProgress) {
     let mat = MAT.GRASS;
     if (dc < 24) { mat = MAT.ASH; c = mixc(hex(0x4a4240), hex(0x2a2524), fbm(x * .2, z * .2, 2)); }
     if (h > 5.5) { const t = smooth(5.5, 8, h); if (t > .5) { mat = MAT.STONE; c = STONEC; } }
+    // steep ground is bare rock with layered strata; wet black rock at the waterline
+    const sl = Math.hypot(World.h(x + .5, z) - World.h(x - .5, z), World.h(x, z + .5) - World.h(x, z - .5));
+    if (sl > 1.25 || h < SEA_Y + 2.5) {
+      mat = MAT.STONE; dirt = 0;
+      const band = .5 + .5 * Math.sin(h * 2.3 + fbm(x * .3, z * .3, 2) * 4);
+      c = mixc(hex(0x463c34), hex(0x8c8070), band * .8 + hash2(Math.floor(x * 3), Math.floor(z * 3)) * .2);
+      if (h < SEA_Y + 2.5) c = mixc(hex(0x221e1c), c, smooth(SEA_Y, SEA_Y + 2.5, h));
+    } else if (sl > .8 && mat === MAT.GRASS) c = mixc(c, hex(0x56605a), smooth(.8, 1.25, sl) * .6);
     // forest floor reddish tint
     const df = dist2(x, z, -40, 38);
     if (mat === MAT.GRASS && df < 36) c = mixc(c, hex(0x5b6a3a), smooth(36, 10, df) * .45);
@@ -198,6 +235,7 @@ World.build = function (onProgress) {
     for (let i = 0; i < N - 1; i++) {
       const x = i - WORLD_HALF, z = j - WORLD_HALF;
       const p00 = [x, hm[j * N + i], z], p10 = [x + 1, hm[j * N + i + 1], z], p01 = [x, hm[(j + 1) * N + i], z + 1], p11 = [x + 1, hm[(j + 1) * N + i + 1], z + 1];
+      if (Math.max(p00[1], p10[1], p01[1], p11[1]) < SEA_Y - .6) continue; // seabed, hidden under the sea
       const g = geoAt(x + .5, z + .5);
       const a = vcol(x + .33, z + .33), b = vcol(x + .66, z + .66);
       g.tri(p00, p01, p10, a.c, a.mat);
@@ -215,9 +253,35 @@ World.build = function (onProgress) {
       geoAt(x + 1, z + 1).tri([x + 2, WATER_Y, z + 2], [x + 2, WATER_Y, z], [x, WATER_Y, z + 2], wc, MAT.WATER, [0, 1, 0]);
     }
   }
+  // the Moonless Sea: fine tiles carrying a surf weight near rock, coarse ones far out
+  {
+    const taps = [[0, 0, 1], [1.4, 0, .9], [-1.4, 0, .9], [0, 1.4, .9], [0, -1.4, .9], [2.8, 0, .6], [-2.8, 0, .6], [0, 2.8, .6], [0, -2.8, .6], [2, 2, .6], [-2, -2, .6], [2, -2, .6], [-2, 2, .6]];
+    const surf = (x, z) => {
+      if (Math.abs(x) > WORLD_HALF + 2 || Math.abs(z) > WORLD_HALF + 2) return 0;
+      let m = 0; for (const [ox, oz, w] of taps) m = Math.max(m, smooth(SEA_Y - 3.2, SEA_Y + .4, World.h(x + ox, z + oz)) * w);
+      return m;
+    };
+    const wc = [.1, .19, .28, 1];
+    const tile = (x, z, S, fine) => {
+      const v = (a, b) => [a, SEA_Y, b, 1 + (fine ? surf(a, b) : 0)];
+      const g = geoAt(x + S / 2, z + S / 2), a = v(x, z), b = v(x + S, z), c = v(x, z + S), d = v(x + S, z + S);
+      g.tri(a, c, b, wc, MAT.WATER, [0, 1, 0]); g.tri(d, b, c, wc, MAT.WATER, [0, 1, 0]);
+    };
+    const F = WORLD_HALF + 10;
+    for (let z = -F; z < F; z += 2) for (let x = -F; x < F; x += 2) {
+      const cx = x + 1, cz = z + 1;
+      if (Math.max(Math.abs(cx), Math.abs(cz)) < 98 || coastD(cx, cz) < -3) continue;
+      tile(x, z, 2, true);
+    }
+    const E = WORLD_HALF + 90, S = 20;
+    for (let z = -E; z < E; z += S) for (let x = -E; x < E; x += S) if (Math.max(Math.abs(x + S / 2), Math.abs(z + S / 2)) > F) {
+      // coarse ring tiles: clip to the fine area's outer edge
+      tile(x, z, S, false);
+    }
+  }
   const W = World;
   const prop = (P, x, y, z, rx, ry, rz, sx, sy, sz, col, mat) => geoAt(x, z).add(P, x, y, z, rx, ry, rz, sx, sy, sz, col, mat);
-  const okSpot = (x, z, rRoad = 3.5) => roadDist(x, z) > rRoad && lakeVal(x, z) > 1.25 && !onBridge(x, z) && Math.max(Math.abs(x), Math.abs(z)) < WORLD_HALF - 18
+  const okSpot = (x, z, rRoad = 3.5) => roadDist(x, z) > rRoad && lakeVal(x, z) > 1.25 && !onBridge(x, z) && Math.max(Math.abs(x), Math.abs(z)) < 102
     && dist2(x, z, VILLAGE.x, VILLAGE.z) > 17 && dist2(x, z, CRYPT.x, CRYPT.z) > 16;
   W.treePos = [];
 
@@ -621,8 +685,8 @@ World.build = function (onProgress) {
 };
 
 World.visibleChunks = function (x, z, rad) {
-  const out = [], h = World.CH / 2 + 4;
-  for (const c of World.chunks) if (Math.abs(c.cx - x) < rad + h && Math.abs(c.cz - z) < rad + h) out.push(c);
+  const out = [];
+  for (const c of World.chunks) { const m = c.mesh; if (m.max[0] > x - rad - 4 && m.min[0] < x + rad + 4 && m.max[2] > z - rad - 4 && m.min[2] < z + rad + 4) out.push(c); }
   return out;
 };
 

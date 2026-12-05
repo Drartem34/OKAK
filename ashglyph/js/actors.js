@@ -63,7 +63,7 @@ class Player {
       if (p === r.cape) p.col = fx.aInf ? mixc(p.col0, ELEM[fx.aInf].col, .5) : p.col0;
     }
   }
-  fullRestore() { this.hp = this.maxHp; this.stamina = this.maxSt; this.mana = this.maxMana; this.flasks = this.maxFlasks; this.dead = false; }
+  fullRestore() { this.hp = this.maxHp; this.stamina = this.maxSt; this.mana = this.maxMana; this.flasks = this.maxFlasks; this.dead = false; this.fall = null; }
   setState(s) { this.state = s; this.st = 0; }
 
   // world-space move vector from input (camera relative)
@@ -166,6 +166,7 @@ class Player {
     this.burn = Math.max(0, (this.burn || 0) - dt);
     if (this.burn > 0 && this.state !== 'dead') { this.hp -= dt * 6; if (Math.random() < dt * 20) FX.ember(this.x, this.y + 1, this.z); if (this.hp <= 0) this.die('полум’я'); }
 
+    if (this.fall) { this.updateFall(dt); return; }
     let mvx = 0, mvz = 0, pose = null;
     const md = this.moveDir();
     const consume = (a) => Input.take(a);
@@ -313,14 +314,25 @@ class Player {
     // integrate
     if (G.frozenPlayer) { mvx = mvz = 0; }
     let nx = this.x + mvx * dt, nz = this.z + mvz * dt;
-    [nx, nz] = World.resolve(nx, nz, this.r, G.gateOpen || this.state === 'gate');
+    [nx, nz] = World.resolve(nx, nz, this.r, G.gateOpen || this.state === 'gate', true);
     // actor separation
     for (const e of G.enemies) {
       if (e.dead || e.phased || e.def.critter || e.disguised) continue;
       const d = dist2(nx, nz, e.x, e.z), m = this.r + e.r;
       if (d < m && d > 1e-4) { const k = (m - d) / d; nx += (nx - e.x) * k * .7; nz += (nz - e.z) * k * .7; }
     }
+    const ox = this.x, oz = this.z;
     this.x = nx; this.z = nz;
+    // the sea cliffs: one step past the brink and the Moonless Sea takes you
+    const cd = coastD(this.x, this.z);
+    if (cd > .05 && this.state !== 'dead' && this.state !== 'rest') {
+      const e = .5, gx = coastD(this.x + e, this.z) - coastD(this.x - e, this.z), gz = coastD(this.x, this.z + e) - coastD(this.x, this.z - e), gl = Math.hypot(gx, gz) || 1;
+      const sp = Math.max(2.2, Math.hypot(this.x - ox, this.z - oz) / Math.max(dt, 1e-3) * .6);
+      this.fall = { t: 0, vy: 1.5, nx: gx / gl, nz: gz / gl, vx: gx / gl * sp, vz: gz / gl * sp };
+      this.lock = null; this.setState('move'); SFX.fallCry?.(); G.shake = Math.max(G.shake, .3);
+      return;
+    }
+    if (cd < -1.6) this.safe = [this.x, this.z];
     this.y = lerp(this.y, World.groundY(this.x, this.z), Math.min(1, dt * 20));
     if (pose) this.rig.setPose(pose);
     // cape flutter
@@ -348,6 +360,22 @@ class Player {
     }
     // body glow light (lantern)
     R.light(this.x, this.y + 2.2, this.z, 9, 1, .72, .45, .9);
+  }
+  updateFall(dt) {
+    const f = this.fall; f.t += dt;
+    f.vy -= 26 * dt; this.y += f.vy * dt;
+    this.x += f.vx * dt; this.z += f.vz * dt;
+    const gy = World.groundY(this.x, this.z);
+    if (this.y < gy + .3 && this.y > SEA_Y) { this.x += f.nx * 4 * dt; this.z += f.nz * 4 * dt; this.y = Math.max(this.y, gy + .1); } // tumble off the rock face
+    this.face += dt * 2.2;
+    if (!f.wet && this.y < SEA_Y + .2) {
+      f.wet = true; f.vx *= .1; f.vz *= .1; f.vy = Math.min(f.vy, -3);
+      FX.splash(this.x, SEA_Y, this.z); SFX.splash?.(); G.shake = Math.max(G.shake, .6);
+      this.die('Безмісячне Море');
+    }
+    if (f.wet) { f.vy = Math.max(f.vy, -2.4); if (this.y < SEA_Y - 2.6) { this.y = SEA_Y - 2.6; f.vy = 0; } }
+    this.rig.setPose(samplePose(f.wet ? CLIPS.death : CLIPS.stagger, f.wet ? 1 : Math.min(.6, f.t * 1.2)));
+    this.rig.compute(this.x, this.y, this.z, this.face, this.scale);
   }
   die(cause) {
     if (this.state === 'dead') return;

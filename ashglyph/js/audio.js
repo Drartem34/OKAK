@@ -66,6 +66,12 @@ SFX.ambient = function () {
   const wg = C.createGain(); wg.gain.value = .045; ws.connect(wf); wf.connect(wg); wg.connect(SFX.music); ws.start();
   const wl = C.createOscillator(), wlg = C.createGain(); wl.frequency.value = .09; wlg.gain.value = 300; wl.connect(wlg); wlg.connect(wf.frequency); wl.start();
   SFX.windGain = wg; SFX.windFilter = wf;
+  // surf breaking under the sea cliffs (gain follows distance to the brink)
+  const ss = C.createBufferSource(); ss.buffer = SFX.noiseBuf; ss.loop = true; ss.playbackRate.value = .5;
+  const sf = C.createBiquadFilter(); sf.type = 'lowpass'; sf.frequency.value = 420; sf.Q.value = .4;
+  const sg = C.createGain(); sg.gain.value = 0; ss.connect(sf); sf.connect(sg); sg.connect(SFX.music); ss.start();
+  const sl = C.createOscillator(), slg = C.createGain(); sl.frequency.value = .11; slg.gain.value = 260; sl.connect(slg); slg.connect(sf.frequency); sl.start();
+  SFX.surfGain = sg;
   // distant bells
   const bell = () => {
     if (!SFX.bossOn) {
@@ -144,6 +150,8 @@ SFX.rest = () => { [146.8, 220, 293.7, 349.2, 440].forEach((f, i) => tone(f, 3, 
 SFX.ui = () => tone(660, .06, 'triangle', .05);
 SFX.pickup = () => { [880, 1175, 1568].forEach((f, i) => tone(f, .5, 'sine', .07, { delay: i * .07 })); };
 SFX.gate = () => { noise(1.5, .2, { f: 400, f2: 1600, a: .3 }); tone(110, 1.5, 'sine', .15, { a: .3 }); };
+SFX.splash = () => { noise(1.4, .3, { type: 'lowpass', f: 1800, f2: 220, a: .01 }); noise(.5, .18, { type: 'bandpass', f: 600, q: .6, a: .005 }); tone(55, .9, 'sine', .25, { to: 30, a: .01 }); };
+SFX.fallCry = () => { noise(1.1, .07, { type: 'bandpass', f: 900, f2: 2400, q: 2, a: .05 }); tone(220, .9, 'sawtooth', .04, { to: 140, lp: 900, a: .05 }); };
 SFX.youDied = () => { tone(73.4, 4, 'sawtooth', .18, { lp: 400, a: .3 }); tone(87.3, 4, 'sawtooth', .12, { lp: 400, a: .3 }); tone(36.7, 4, 'sine', .3, { a: .3 }); };
 SFX.victory = () => { [293.7, 370, 440, 587.3, 740, 880].forEach((f, i) => tone(f, 5, 'sine', .07, { delay: i * .2, a: .4 })); };
 

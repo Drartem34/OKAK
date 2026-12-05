@@ -26,7 +26,7 @@ G.boot = async function () {
   R.density = prefs.dv === 2 && prefs.density != null ? prefs.density : (G.touch ? 0 : 1);
   R.shadowsOn = prefs.shadows ?? true;
   R.shadowSize = G.touch ? 1024 : 2048;
-  SFX.vol = prefs.vol ?? .8; SFX.musicVol = prefs.music ?? .55; G.showFps = !!prefs.fps;
+  SFX.vol = prefs.vol ?? .8; SFX.musicVol = prefs.music ?? .55; VO.vol = prefs.vo ?? 1; G.showFps = !!prefs.fps;
   G.zoom = G.touch ? 10.5 : 11.5;
   UI.init();
   // wait for fonts (bounded)
@@ -54,7 +54,7 @@ G.boot = async function () {
   requestAnimationFrame(G.frame);
 };
 
-G.savePrefs = function () { lsSet(PREF_KEY, { dv: 2, density: R.density, shadows: R.shadowsOn, vol: SFX.vol, music: SFX.musicVol, fps: G.showFps }); };
+G.savePrefs = function () { lsSet(PREF_KEY, { dv: 2, density: R.density, shadows: R.shadowsOn, vol: SFX.vol, music: SFX.musicVol, vo: VO.vol, fps: G.showFps }); };
 
 G.spawnEnemies = function () {
   G.enemies = []; G.allies = []; Dread.calcTier();
@@ -132,12 +132,14 @@ G.onBossWake = function (e) {
   G.boss = e; G.bossActive = true;
   SFX.bossMusic(true, e.type); SFX.roar();
   UI.banner(e.def.name, 'bad');
+  setTimeout(() => { if (G.boss === e && G.bossActive) VO.play(e.type + '_wake', { sub: true, ch: 'boss' }); }, 1600);
   G.shake = .6;
 };
-G.onBossReset = function (e) { if (G.boss === e) { G.bossActive = false; SFX.bossMusic(false); e.hp = e.maxHp; e.phase2 = false; e.roared = false; } };
+G.onBossReset = function (e) { if (G.boss === e) { VO.stop('boss'); G.bossActive = false; SFX.bossMusic(false); e.hp = e.maxHp; e.phase2 = false; e.roared = false; } };
 G.onBossDefeated = function (e) {
   const tier0 = G.tier;
   G.bossesDown.add(e.type); G.bossActive = false; SFX.bossMusic(false);
+  VO.play(e.type + '_die', { sub: true, ch: 'boss' });
   SFX.victory(); UI.banner(e.type === 'karon' ? 'ПОЖИРАЧА ПОВАЛЕНО' : e.type === 'necro' ? 'СЕСТРУ УПОКОЄНО' : 'ВОРОГА ПОВАЛЕНО', 'good');
   if (e.type === 'necro') { for (const o of G.enemies) if (o.summoned && !o.dead) Combat.kill(o, G.player); setTimeout(() => UI.toast('Кістки на пагорбі нарешті затихли'), 3800); }
   if (Dread.calcTier() > tier0 && e.type !== 'karon') setTimeout(() => { UI.banner('СВІТ ТЕМНІШАЄ', 'bad'); UI.toast(`Рівень загрози ${G.tier}: вороги сильніші, а кривавий місяць сходить над королівством`); SFX.bloodMoon(); }, 6500);
@@ -154,10 +156,12 @@ G.onPlayerDeath = function (cause) {
   G.deaths++;
   SFX.youDied(); SFX.bossMusic(false);
   const P = G.player;
-  G.myStain = P.ash > 0 ? { x: P.x, z: P.z, ash: P.ash } : null;
+  // a fall into the sea leaves the ash on the last firm ground above it
+  const [sx, sz] = P.fall && P.safe ? P.safe : [P.x, P.z];
+  G.myStain = P.ash > 0 ? { x: sx, z: sz, ash: P.ash } : null;
   P.ash = 0;
   for (const a of G.allies) a.life = 0;
-  NET.setStain(P.x, P.z, cause); NET.event('died', {});
+  NET.setStain(sx, sz, cause); NET.event('died', {});
   setTimeout(() => UI.died(true, cause ? `${cause}` : ''), 1400);
   setTimeout(() => {
     UI.died(false);
@@ -411,7 +415,10 @@ G.drawWorldFx = function () {
   const gp = R.gustAt(P.x, P.z, t);
   if (SFX.windGain && (G.windT = (G.windT || 0) + 1) % 6 === 0) {
     const now = SFX.ctx.currentTime;
-    SFX.windGain.gain.setTargetAtTime(.025 + .055 * wk * gp, now, .4);
+    const edge = smooth(-14, 0, coastD(P.x, P.z));
+    SFX.windGain.gain.setTargetAtTime(.025 + .055 * wk * gp + .05 * edge, now, .4);
+    if (SFX.surfGain) SFX.surfGain.gain.setTargetAtTime(.11 * smooth(-22, -1, coastD(P.x, P.z)), now, .8);
+    if (edge > .55 && !G.seenSea && G.started && P.state !== 'dead') { G.seenSea = true; UI.toast('Обрив. Унизу б’ється об скелі Безмісячне Море'); }
     SFX.windFilter.Q.setTargetAtTime(.7 + gp * 1.5, now, .5);
   }
   if (Math.random() < (.25 + gp * .9) * wk) {
@@ -420,7 +427,7 @@ G.drawWorldFx = function () {
     const gy = World.groundY(x, z), v = rnd(2.4, 5) * wk;
     const col = crater ? [.55, .5, .46] : forest ? (Math.random() < .7 ? [.9, .32, .15] : [.7, .2, .12]) : (Math.random() < .6 ? [.45, .7, .55] : [.85, .85, .78]);
     FX.add({ x, y: gy + rnd(.4, 4.5), z, vx: wd[0] * v, vz: wd[1] * v, life: rnd(3, 5.5), col, emis: .25, mat: MAT.SYM,
-      glyph: symCode('~'), leaf: [symCode('~'), crater ? symCode('·') : 1 * 32 + 5, 1 * 32 + 7], ph: rnd(0, 10) });
+      glyph: symCode('~'), leaf: [symCode('~'), crater ? symCode('·') : 1 * 32 + 25, 1 * 32 + 27], ph: rnd(0, 10) });
   }
   // fireflies / ash motes around the camera
   G.motes = G.motes || [];
@@ -510,9 +517,9 @@ G.update = function (dt) {
     G.enemies = G.enemies.filter(e => !(e.dead && e.deathT > 3));
     for (const a of G.allies) a.update(dt);
     G.allies = G.allies.filter(a => !(a.dead && a.deathT > 3));
-    if (G.boss && G.boss.type === 'necro' && !G.boss.phase2 && G.boss.hp < G.boss.maxHp * .5) { G.boss.phase2 = true; G.boss.cd = 0; UI.banner('СЕСТРА КЛИЧЕ МЕРТВИХ', 'bad'); Spells.enemyCast(G.boss, { cast: 'summon' }); }
-    if (G.boss && G.boss.type === 'karon' && !G.boss.phase2 && G.boss.hp < G.boss.maxHp * .5) { G.boss.phase2 = true; G.boss.cd = 0; UI.toast('Пожирач у люті'); }
-    if (G.boss && G.boss.type === 'warden' && !G.boss.phase2 && G.boss.hp < G.boss.maxHp * .5) { G.boss.phase2 = true; G.boss.rig.blade.mat = MAT.FIRE; G.boss.rig.blade.emis = 2; G.boss.rig.blade.col = [1, .5, .15]; UI.banner('КЛИНОК СТРАЖА ПАЛАЄ', 'bad'); SFX.roar(); }
+    if (G.boss && G.boss.type === 'necro' && !G.boss.phase2 && G.boss.hp < G.boss.maxHp * .5) { G.boss.phase2 = true; G.boss.cd = 0; UI.banner('СЕСТРА КЛИЧЕ МЕРТВИХ', 'bad'); VO.play('necro_p2', { sub: true, ch: 'boss' }); Spells.enemyCast(G.boss, { cast: 'summon' }); }
+    if (G.boss && G.boss.type === 'karon' && !G.boss.phase2 && G.boss.hp < G.boss.maxHp * .5) { G.boss.phase2 = true; G.boss.cd = 0; UI.toast('Пожирач у люті'); VO.play('karon_p2', { sub: true, ch: 'boss' }); }
+    if (G.boss && G.boss.type === 'warden' && !G.boss.phase2 && G.boss.hp < G.boss.maxHp * .5) { G.boss.phase2 = true; G.boss.rig.blade.mat = MAT.FIRE; G.boss.rig.blade.emis = 2; G.boss.rig.blade.col = [1, .5, .15]; UI.banner('КЛИНОК СТРАЖА ПАЛАЄ', 'bad'); SFX.roar(); VO.play('warden_p2', { sub: true, ch: 'boss' }); }
     if (G.bossActive && G.boss && (P.state === 'dead')) { G.onBossReset(G.boss); G.boss.setState('return'); }
     else if (G.bossActive && G.boss && G.boss.type !== 'karon' && dist2(P.x, P.z, G.boss.hx, G.boss.hz) > 40) { G.onBossReset(G.boss); UI.toast('Ворог втратив твій слід'); }
     Proj.update(dt); Spells.update(dt); Spells.updateDark(dt); FX.update(dt); NET.update(dt); NET.tick();

@@ -722,7 +722,7 @@ Ghost.update = function (dt) {
 };
 
 // ----- dialogue -----
-function say(n, text, opts) { UI.openDialog(n, text, opts); SFX.voice(n.voice || 300); }
+function say(n, text, opts) { UI.openDialog(n, text, opts); if (!VO.say(text, { ch: 'dlg' })) SFX.voice(n.voice || 300); }
 const Talk = {};
 Talk.ileana = function (n) {
   const first = !Q.flag.has('met_ileana');
@@ -808,7 +808,9 @@ MapX.build = function () {
   for (const [x, z, k] of World.treePos) mark(x, z, k === 'dead' ? '¥' : '♣', k === 'dead' ? '#8c8a86' : k === 'crimson' ? '#b8402a' : '#3f8a5e');
   for (let j = 0; j < N; j++) for (let i = 0; i < N; i++) {
     const k = j * N + i, [x, z] = MapX.toWorld(i, j);
-    if (Math.abs(x) > WORLD_HALF - 2 || Math.abs(z) > WORLD_HALF - 2) { MapX.glyph[k] = null; continue; }
+    const cdv = coastD(x, z);
+    if (cdv > 1.5 || Math.abs(x) > WORLD_HALF - 2 || Math.abs(z) > WORLD_HALF - 2) { MapX.glyph[k] = World.h(x, z) > SEA_Y + 1 ? '▲' : (hash2(i * 3, j * 5) < .5 ? '~' : '≈'); MapX.col[k] = World.h(x, z) > SEA_Y + 1 ? '#5a5e66' : '#1f3a56'; continue; }
+    if (cdv > -1.2) { MapX.glyph[k] = '▒'; MapX.col[k] = '#6f7683'; continue; }
     if (struct.has(k)) { [MapX.glyph[k], MapX.col[k]] = struct.get(k); continue; }
     const h = World.h(x, z), dc = dist2(x, z, CRATER.x, CRATER.z), hs = hash2(i * 7, j * 13);
     let g = hs < .55 ? '·' : hs < .8 ? ',' : '"', c = '#2f5a48';

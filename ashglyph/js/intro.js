@@ -316,10 +316,20 @@
         ctx.restore();
       } },
   ];
-  let T0 = 0; for (const s of SCENES) { s.t0 = T0; T0 += s.d; }
-  const TOTAL = T0;
+  // scene timing: each scene lasts at least as long as its recorded narration (+ a breath)
+  let TOTAL = 0;
+  const retime = () => {
+    let T0 = 0;
+    SCENES.forEach((s, i) => {
+      s.base = s.base || s.d;
+      const id = 'p' + (i + 1), vd = typeof VO !== 'undefined' && VO.on && VO.has(id) ? VO.dur(id) : 0;
+      s.vo = vd; s.d = Math.max(s.base, vd ? vd + 2.4 : 0); s.t0 = T0; T0 += s.d;
+    });
+    TOTAL = T0; if (window.Intro) Intro.total = TOTAL;
+  };
+  retime();
 
-  const Intro = { on: false, A: 1.6, tl: 0, total: TOTAL, scenes: SCENES };
+  const Intro = { on: false, A: 1.6, tl: 0, total: TOTAL, scenes: SCENES, retime };
   window.Intro = Intro;
 
   // ---------------- rendering ----------------
@@ -361,7 +371,8 @@
     // subtitles
     const grad = ctx.createLinearGradient(0, H * .7, 0, H); grad.addColorStop(0, 'rgba(0,0,0,0)'); grad.addColorStop(1, 'rgba(0,0,0,.82)');
     ctx.fillStyle = grad; ctx.fillRect(0, H * .7, W, H * .3);
-    const shown = Math.floor(Math.max(0, tl - .7) * 34), txt = S.text.slice(0, shown);
+    const cps = S.vo ? Math.max(11, S.text.length / (S.vo * .96)) : 34; // typewriter keeps pace with the narrator
+    const shown = Math.floor(Math.max(0, tl - (S.vo ? .6 : .7)) * cps), txt = S.text.slice(0, shown);
     if (txt) {
       const tf = Math.round(clamp(Math.min(W / 34, H / 22), 15, 30));
       ctx.font = `italic ${tf}px Georgia, "Cormorant SC", serif`; ctx.textAlign = 'center'; ctx.textBaseline = 'alphabetic';
@@ -444,7 +455,7 @@
     el.classList.remove('hide'); Intro.on = true; Intro.done = onDone;
     const fit = () => { const dpr = Math.min(2, window.devicePixelRatio || 1); cv.width = Math.round(innerWidth * dpr); cv.height = Math.round(innerHeight * dpr); Intro.layout(cv); };
     fit(); Intro.onResize = fit; window.addEventListener('resize', fit);
-    SFX.init();
+    SFX.init(); retime(); Intro.voSi = -1;
     if (SFX.ctx) { Intro.prevMusic = SFX.music ? SFX.music.gain.value : null; if (SFX.music) SFX.music.gain.value = 0; Intro.out = Intro.score(SFX.ctx, SFX.master || SFX.ctx.destination, SFX.ctx.currentTime + .1); Intro.startAudio = SFX.ctx.currentTime + .1; }
     Intro.start = performance.now(); Intro.lastDraw = 0;
     const ctx = cv.getContext('2d');
@@ -452,6 +463,8 @@
       if (!Intro.on) return;
       const t = SFX.ctx ? Math.max(0, SFX.ctx.currentTime - Intro.startAudio) : (now - Intro.start) / 1000;
       if (now - Intro.lastDraw > 30) { Intro.lastDraw = now; Intro.render(ctx, Math.min(t, TOTAL - .001)); }
+      const si = Intro.sceneAt(t);
+      if (si !== Intro.voSi && t - SCENES[si].t0 > .6 && t < TOTAL - 1) { Intro.voSi = si; typeof VO !== 'undefined' && VO.play('p' + (si + 1), { duck: false, ch: 'intro' }); }
       if (t >= TOTAL) { Intro.finish(); return; }
       requestAnimationFrame(loop);
     };
@@ -461,6 +474,7 @@
   Intro.finish = function () {
     if (!Intro.on) return;
     Intro.on = false;
+    typeof VO !== 'undefined' && VO.stop('intro');
     window.removeEventListener('resize', Intro.onResize);
     if (Intro.out && SFX.ctx) { const g = Intro.out.gain, n = SFX.ctx.currentTime; g.cancelScheduledValues(n); g.setValueAtTime(g.value, n); g.linearRampToValueAtTime(0, n + .6); const o = Intro.out; setTimeout(() => o.disconnect(), 800); Intro.out = null; }
     if (SFX.music && Intro.prevMusic != null) SFX.music.gain.value = Intro.prevMusic;

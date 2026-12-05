@@ -8,11 +8,11 @@ const MAT_GLSL = Object.entries(MAT).map(([k, v]) => `#define M_${k} ${v}`).join
 // glyph rows of the atlas (sorted rows get ordered by ink coverage)
 const GLYPH_ROWS = [
   /* 0 DENS  */ { s: true, g: ".'`,:-;~=+*!ilrcvxzo%#&8@WM" },
-  /* 1 GRASS */ { s: false, g: ["-", "/", "|", "\\", ".", ",", "'", "`"] },
+  /* 1 GRASS */ { s: false, blade: true, g: [".", ",", "'", "`", "·", ":", "\"", ";"] }, // 0-11 blades, 12-23 tufts (drawn), 24-31 stubble
   /* 2 LEAF  */ { s: true, g: "~:;rczsxvnueaoqpdbgQ%&8@#" },
   /* 3 STONE */ { s: true, g: ".,:;-=+*%#&8@" },
   /* 4 FIRE  */ { s: true, g: ".,'`^~*+xX%#@" },
-  /* 5 WATER */ { s: true, g: [".", "-", "~", "=", "≈"] },
+  /* 5 WATER */ { s: false, g: [".", "-", "~", "~", "≈"] },
   /* 6 RUNE  */ { s: false, g: "ᚠᚢᚦᚨᚱᚲᚷᚹᚺᚾᛁᛃᛇᛈᛉᛊᛏᛒᛖᛗᛚᛜᛞᛟ", fb: "ΨΦΩΔΞΛΣΠΓΘ¥§ƒ†‡∆∑∏" },
   /* 7 FLOWER*/ { s: true, g: [".", "°", "o", "*", "O", "@"] },
   /* 8 LINE  */ { s: false, g: ["─", "╱", "│", "╲", "·", "•", "+", "×"] },
@@ -35,7 +35,9 @@ float wh(vec2 p){ vec3 q = fract(vec3(p.xyx)*.1031); q += dot(q, q.yzx+33.33); r
 float wn(vec2 p){ vec2 i=floor(p), f=fract(p); f=f*f*(3.-2.*f);
   return mix(mix(wh(i),wh(i+vec2(1,0)),f.x), mix(wh(i+vec2(0,1)),wh(i+vec2(1,1)),f.x), f.y); }
 // travelling gust fronts rolling across the land
-float gustAt(vec2 p, float t){ vec2 q = p*.055 - WDIR*t*.45; return smoothstep(.36, .8, wn(q)*.68 + wn(q*2.6+3.7)*.32); }
+// slow wind zones: whole fields fall still while others are combed flat
+float windZone(vec2 p, float t){ return .2 + .8*smoothstep(.3, .62, wn(p*.012 + vec2(13.1 + t*.011, 7.7 - t*.006))); }
+float gustAt(vec2 p, float t){ vec2 q = p*.055 - WDIR*t*.45; return smoothstep(.36, .8, wn(q)*.68 + wn(q*2.6+3.7)*.32) * windZone(p, t); }
 vec2 windSway(vec3 p, float t, float w){
   float g = gustAt(p.xz, t);
   float s = u_wind*(.2 + g*.95) + sin(t*1.7 + dot(p.xz, WDIR)*.45 + w*2.)*(.08 + g*.2);
@@ -129,24 +131,48 @@ void main(){
     float dirt = v_col.a + (vn(v_wp.xz*.9)-.5)*.55 + (noise-.5)*.3;
     if (dirt > .5) { m = M_DIRT; base = mix(vec3(.33,.27,.2), vec3(.2,.16,.13), noise); }
     else {
-      float g = gustAt(v_wp.xz, u_time);
-      float s = u_wind*(.16 + g*1.65) + sin(u_time*2.3 + dot(v_wp.xz, WDIR)*.9 + noise*1.4)*(.2 + g*.3);
-      vec2 bend = WDIR*s + vec2(-WDIR.y, WDIR.x)*sin(u_time*1.7 + v_wp.x*.5 + v_wp.z*.3)*.14
-                + (vec2(vn(v_wp.xz*1.9), vn(v_wp.zx*1.9+7.))-.5)*.75;
+      float g = gustAt(v_wp.xz, u_time), z = windZone(v_wp.xz, u_time);
+      // rolling ripples inside a gust, like a hand combing a field
+      float wave = .5 + .5*sin(dot(v_wp.xz, WDIR)*1.3 - u_time*3.6 + vn(v_wp.xz*.27)*4.);
+      float blade = h12(floor(v_wp.xz*4.3) + 17.);
+      float s = u_wind*(.1 + g*(1.05 + wave*.85)) + sin(u_time*(1.5 + blade*.9) + dot(v_wp.xz, WDIR)*.6 + blade*6.28)*(.07 + z*.1 + g*.22);
+      vec2 bend = WDIR*s + vec2(-WDIR.y, WDIR.x)*sin(u_time*1.3 + v_wp.x*.5 + v_wp.z*.3 + blade*3.)*(.06 + g*.12)
+                + (vec2(vn(v_wp.xz*1.9), vn(v_wp.zx*1.9+7.))-.5)*.7 + (vec2(blade, fract(blade*7.31))-.5)*.55*(1. - g*.6);
       for (int i=0;i<8;i++){ vec4 t=u_tr[i]; if (t.w<=0.) continue;
         vec2 d = v_wp.xz - t.xy; float r = length(d);
         float k = smoothstep(t.z, t.z*.2, r)*t.w;
         bend += d/(r+1e-3)*k*2.6; trampleDark = max(trampleDark, k*smoothstep(t.z*.9,t.z*.3,r)); }
       float sx = dot(bend, u_camRight), sy = dot(bend, u_camFwd);
-      float ang = 1.5708 - atan(sx, 1. + abs(sy)*.35);
-      param = clamp(ang/3.14159, 0., 1.);
-      base *= (.7 + noise*.55) * (1. + g*.32*u_wind);
-      N = normalize(vec3(bend.x*.15, 1., bend.y*.15));
+      float lean = atan(sx, 1. + abs(sy)*.35);
+      param = clamp(.5 - lean/3.14159, 0., 1.);
+      // a gust turns blades over and shows their pale undersides
+      float sheen = g*(.35 + .65*wave);
+      base *= (.62 + noise*.62) * (.86 + blade*.3);
+      base = mix(base, base*1.7 + vec3(.06,.09,.06), clamp(sheen*u_wind*.9, 0., 1.));
+      base *= .6 + .4*z;
+      N = normalize(N*vec3(1.35, 1., 1.35) + vec3(bend.x*.12, 0., bend.y*.12)); // keep the hill's slope so relief catches the moon
       if (noise > .993) { m = M_FLOWER; base = vec3(1.,.42,.12); }
       else if (noise > .982 && vn(v_wp.xz*.35+11.) > .45) { m = M_FLOWER; base = vec3(.78,.86,.82)*.8; }
     }
   }
-  if (m == M_WATER) {
+  if (m == M_WATER && v_col.a > .99) {
+    // the Moonless Sea: swells, a moonlit path and surf breaking on the cliffs (alpha-1 = surf weight)
+    vec2 p = v_wp.xz;
+    float prox = clamp(v_col.a - 1., 0., 1.);
+    float s1 = sin(dot(p, vec2(.23,.31)) - u_time*.9), s2 = sin(dot(p, vec2(-.41,.17)) - u_time*1.3 + 1.7), s3 = sin(dot(p, vec2(.7,-.52)) + u_time*1.9);
+    vec2 q = p - u_player.xz;
+    float lat = dot(q, u_camRight), alo = dot(q, u_camFwd);
+    float path = smoothstep(4.5, 0., abs(lat + s1*.8 + s3*.4)) * smoothstep(-6., 8., alo);
+    float sp = smoothstep(.8, 1., sin(p.x*2.1 + s2*3. + u_time*1.7) * sin(p.y*1.7 - s1*3. + u_time*1.2)) * step(.55, noise);
+    float glint = path*sp*.9;
+    float crest = smoothstep(.55, 1., s1*.6 + s2*.3 + s3*.25);
+    float band = sin(prox*11. - u_time*1.7 + vn(p*.5)*3.);
+    float foam = prox*prox*(.45 + .55*smoothstep(.2, .9, band)) + smoothstep(.82, 1., prox)*.55;
+    foam *= .55 + .45*vn(p*2.3 + vec2(u_time*.4, -u_time*.3));
+    col = base*(u_amb*2.6 + u_moonCol*.5*(.6 + .4*s1)) + vec3(.14,.22,.3)*crest*(1. - foam) + vec3(.8,.88,1.)*glint*1.3 + vec3(.6,.7,.78)*foam;
+    param = clamp(.6 + crest*.35 - smoothstep(.3, -.9, s1*.6 + s2*.4)*.3 + (noise-.5)*.12 + foam*.3, 0., 1.);
+    emis = glint*.5 + foam*.15;
+  } else if (m == M_WATER) {
     vec2 p = v_wp.xz;
     float w1 = sin(p.x*1.1 + u_time*1.3 + sin(p.y*.6)*1.5), w2 = sin(p.y*1.5 - u_time*1.1 + p.x*.35);
     vec3 Nw = normalize(vec3(w1*.09 + (noise-.5)*.12, 1., w2*.09 + (h13(floor(v_wp*9.)+3.1)-.5)*.12));
@@ -193,6 +219,12 @@ void main(){
     col *= 1. - trampleDark*.55;
     emis = v_emis;
     col += base*v_emis;
+  }
+  // relief cues: high ground holds the moonlight, mist pools in the hollows and at the foot of the sea cliffs
+  if (m == M_GRASS || m == M_DIRT || m == M_STONE || m == M_ASH || m == M_FLOWER) {
+    col *= .8 + .34*smoothstep(-3., 7., v_wp.y);
+    float mist = smoothstep(.6, -3.8, v_wp.y) * (.5 + .5*vn(v_wp.xz*.13 + vec2(u_time*.05, -u_time*.03)));
+    col = mix(col, vec3(.1,.13,.17), mist*.5);
   }
   float fd = length(v_wp.xz - u_player.xz);
   col *= mix(1., u_darkMin, smoothstep(u_darkR*.55, u_darkR*1.5, fd));
@@ -275,12 +307,14 @@ void main(){
   float n = b.r, lum = pow(L, .8), d = (n-.5)*.2;
   int row = -1, idx = 0; float gain = 1.15, fill = .05;
   if (m == M_NONE) { row = -1; }
-  else if (m == M_GRASS || m == M_SLASH || m == M_BOLT) {
+  else if (m == M_GRASS) {
+    if (L < .016 + n*.03) row = -1;
+    else { row = 1; gain = 1.5; fill = .05;
+      idx = L < .05 + n*.05 ? 24 + int(fract(n*13.7)*7.99) : clamp(int(b.g*12.), 0, 11) + (fract(n*7.13) > .45 ? 12 : 0); }
+  }
+  else if (m == M_SLASH || m == M_BOLT) {
     int k = int(floor(b.g*4.+.5)) % 4;
-    if (m == M_GRASS) {
-      if (L < .03 + n*.05) row = -1;
-      else { row = 1; idx = L < .1 + n*.06 ? 4 + int(n*3.99) : k; gain = 1.3; fill = .03; }
-    } else { row = 8; idx = k; gain = 2.; fill = .2; if (L < .05) row = -1; }
+    row = 8; idx = k; gain = 2.; fill = .2; if (L < .05) row = -1;
   }
   else if (m == M_DIRT || m == M_ASH) { if (L < .06 + n*.1) row=-1; else { row = 0; idx = ramp(0, lum*.38 + d*.5); fill=.025; gain = 1.0; } }
   else if (m == M_STONE) { if (L < .035 + n*.03) row=-1; else { row = 3; idx = ramp(3, lum*1.1 + d); fill = .04; } }
@@ -289,7 +323,7 @@ void main(){
   else if (m == M_CLOTH || m == M_SKIN) { if (L < .025) row=-1; else { row = 15; idx = ramp(15, lum*1.1 + d); fill=.08; } }
   else if (m == M_METAL || m == M_GOLD) { if (L < .02) row=-1; else { row = 9; idx = ramp(9, lum*1.2 + d*.6); fill=.1; gain = 1.25; } }
   else if (m == M_BONE) { if (L < .025) row=-1; else { row = 10; idx = ramp(10, lum*1.1 + d); fill = .07; } }
-  else if (m == M_WATER) { if (L < .05 + n*.08 && b.b < .05) row=-1; else { row = 5; idx = ramp(5, lum*.7 + b.g*.4); gain = 1.5; fill=.05; if (b.b > .08) { row = 9; idx = ramp(9, lum*1.1 + d); gain = 1.7; } } }
+  else if (m == M_WATER) { if (L < .035 + n*.06 && b.b < .05) row=-1; else { row = 5; idx = ramp(5, lum*.3 + b.g*.75); gain = 1.5; fill=.05; if (b.b > .08) { row = 9; idx = ramp(9, lum*1.1 + d); gain = 1.7; } } }
   else if (m == M_FIRE || m == M_VOID) { row = 4; idx = ramp(4, lum*1.05 + d); gain = 1.6; fill = .14; }
   else if (m == M_RUNE) { row = 6; idx = int(fract(n + floor(u_time*5. + n*7.)*.618)*float(u_rowLen[6])); gain = 1.7; fill = .12; }
   else if (m == M_FLOWER) { row = 7; idx = ramp(7, lum*.8 + n*.4); gain = 1.5; }
@@ -342,7 +376,7 @@ class Geo {
     }
     const a = col[3] ?? 0, sw = Geo.sway;
     for (const p of [p0, p1, p2]) {
-      const aa = sw ? sw.k * Math.pow(clamp((p[1] - sw.y0) / sw.h, 0, 1.4), sw.e) + 1e-3 : a;
+      const aa = sw ? sw.k * Math.pow(clamp((p[1] - sw.y0) / sw.h, 0, 1.4), sw.e) + 1e-3 : (p[3] ?? a);
       this.v.push(p[0], p[1], p[2], nx, ny, nz, col[0], col[1], col[2], aa, mat);
     }
   }
@@ -615,6 +649,25 @@ R.buildAtlas = function () {
     let s = 0; for (let i = 0; i < d.length; i += 4) s += d[i];
     return { img: cx.getImageData(0, 0, cw, ch), cov: s / (cw * ch * 255) };
   };
+  // a grass blade leaning by `lean` (radians from upright, + = tip to the right); kind 1 = a forked tuft
+  const drawBlade = (lean, kind) => {
+    cx.setTransform(1, 0, 0, 1, 0, 0);
+    cx.fillStyle = '#000'; cx.fillRect(0, 0, cw, ch);
+    cx.strokeStyle = '#fff'; cx.lineCap = 'round';
+    const lw = Math.max(1, cw * .17);
+    const one = (ln, len, x0, w) => {
+      const sn = Math.sin(ln), cs = Math.cos(ln);
+      const L = Math.min(ch * .92 * len, (cw * .88) / Math.max(Math.abs(sn), .05));
+      const bx = x0 - sn * L * .5, by = ch * .96;
+      const mx = bx + Math.sin(ln * .45) * L * .55, my = by - Math.cos(ln * .45) * L * .55;
+      cx.lineWidth = lw * w; cx.beginPath(); cx.moveTo(bx, by); cx.quadraticCurveTo(mx, my, bx + sn * L, by - cs * L); cx.stroke();
+    };
+    if (kind === 0) one(lean, 1, cw * .5, 1);
+    else { const sg = lean >= 0 ? 1 : -1; one(lean, .9, cw * .56, 1); one(lean - sg * .55, .58, cw * .42, .85); }
+    const d = cx.getImageData(0, 0, cw, ch).data;
+    let sum = 0; for (let i = 0; i < d.length; i += 4) sum += d[i];
+    return { img: cx.getImageData(0, 0, cw, ch), cov: sum / (cw * ch * 255) };
+  };
   // detect rune support: missing glyphs render as identical boxes (or nothing)
   const same = (a, b) => { const x = a.img.data, y = b.img.data; for (let i = 0; i < x.length; i += 4) if (x[i] !== y[i]) return false; return true; };
   R.rowLen = new Int32Array(16);
@@ -627,6 +680,11 @@ R.buildAtlas = function () {
       if (same(t1, t2) || same(t2, t3) || t1.cov < .01) { glyphs = [...rowDef.fb]; font = R.glyphFont; }
     }
     let rs = glyphs.map(c => ({ c, ...render(c, font) }));
+    if (rowDef.blade) {
+      const bl = [];
+      for (let kind = 0; kind < 2; kind++) for (let i = 0; i < 12; i++) bl.push({ c: 'b' + kind + i, ...drawBlade((.5 - (i + .5) / 12) * Math.PI, kind) });
+      rs = bl.concat(rs);
+    }
     if (rowDef.s) rs.sort((a, b) => a.cov - b.cov);
     rs = rs.slice(0, 32);
     R.rowLen[ri] = rs.length;
@@ -744,7 +802,8 @@ R.gustAt = (() => {
   const wh = (x, y) => { let a = fr(x * .1031), b = fr(y * .1031), c = a; const d = a * (b + 33.33) + b * (c + 33.33) + c * (a + 33.33); a += d; b += d; c += d; return fr((a + b) * c); };
   const wn = (x, y) => { const ix = Math.floor(x), iy = Math.floor(y); let fx = x - ix, fy = y - iy; fx = fx * fx * (3 - 2 * fx); fy = fy * fy * (3 - 2 * fy);
     return lerp(lerp(wh(ix, iy), wh(ix + 1, iy), fx), lerp(wh(ix, iy + 1), wh(ix + 1, iy + 1), fx), fy); };
-  return (x, z, t) => { const qx = x * .055 - .893 * t * .45, qz = z * .055 + .45 * t * .45; return smooth(.36, .8, wn(qx, qz) * .68 + wn(qx * 2.6 + 3.7, qz * 2.6 + 3.7) * .32); };
+  const zone = (x, z, t) => .2 + .8 * smooth(.3, .62, wn(x * .012 + 13.1 + t * .011, z * .012 + 7.7 - t * .006));
+  return (x, z, t) => { const qx = x * .055 - .893 * t * .45, qz = z * .055 + .45 * t * .45; return smooth(.36, .8, wn(qx, qz) * .68 + wn(qx * 2.6 + 3.7, qz * 2.6 + 3.7) * .32) * zone(x, z, t); };
 })();
 R.render = function (world) {
   const gl = R.gl, c = R.cam, env = R.env;

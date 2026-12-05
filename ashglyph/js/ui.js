@@ -129,7 +129,7 @@ UI.open = function (html, onBind, cls) {
   onBind && onBind($('menuPanel'));
   const first = $('menuPanel').querySelector('button:not([disabled])'); first && first.focus({ preventScroll: true });
 };
-UI.close = function () { $('menu').classList.add('hide'); G.menuOpen = false; UI.jrnOpen = false; };
+UI.close = function () { $('menu').classList.add('hide'); G.menuOpen = false; UI.jrnOpen = false; VO.stop('dlg'); };
 const on = (id, fn) => { const el = $(id); if (el) el.onclick = (e) => { SFX.ui(); fn(e); }; };
 
 UI.showTitle = function (hasSave) {
@@ -175,12 +175,14 @@ UI.openSettings = function (back) {
     <label class="set">Тіні<select id="sSh"><option value="1" ${R.shadowsOn ? 'selected' : ''}>Увімкнено</option><option value="0" ${!R.shadowsOn ? 'selected' : ''}>Вимкнено</option></select></label>
     <label class="set">Гучність<input type="range" id="sVol" min="0" max="1" step=".05" value="${SFX.vol}"></label>
     <label class="set">Музика<input type="range" id="sMus" min="0" max="1" step=".05" value="${SFX.musicVol}"></label>
+    <label class="set">Озвучка<input type="range" id="sVo" min="0" max="1" step=".05" value="${VO.vol}"></label>
     <label class="set">Показувати FPS<select id="sFps"><option value="0">Ні</option><option value="1" ${G.showFps ? 'selected' : ''}>Так</option></select></label>
     <button class="btn" id="sBack" style="margin-top:14px">Назад</button>`, () => {
     $('sDen').onchange = (e) => { R.density = +e.target.value; R.resize(true); G.savePrefs(); };
     $('sSh').onchange = (e) => { R.shadowsOn = e.target.value === '1'; G.savePrefs(); };
     $('sVol').oninput = (e) => { SFX.setVol(+e.target.value); G.savePrefs(); };
     $('sMus').oninput = (e) => { SFX.setMusic(+e.target.value); G.savePrefs(); };
+    $('sVo').oninput = (e) => { VO.vol = +e.target.value; if (VO.cur?.a) VO.cur.a.volume = clamp(SFX.vol * VO.vol, 0, 1); G.savePrefs(); };
     $('sFps').onchange = (e) => { G.showFps = e.target.value === '1'; $('fps').textContent = ''; G.savePrefs(); };
     on('sBack', back);
   });
@@ -257,7 +259,8 @@ UI.openComposer = function () {
 
 UI.openVictory = function () {
   const P = G.player;
-  UI.open(`<h2>Світанок</h2><div class="sub">Аш’Карон згас, і мертвий місяць нарешті відпустив небо. Руни знову світять.</div>
+  VO.play('end', { ch: 'end' });
+  UI.open(`<h2>Світанок</h2><div class="sub">${VO.text('end')}</div>
     <div class="cost">Рівень ${P.level} · ворогів повалено: ${G.kills || 0} · смертей: ${G.deaths || 0}</div>
     <button class="btn" id="vNg">Новий цикл <small>вороги сильніші</small></button>
     <button class="btn" id="vStay">Лишитися у світі</button>`, () => {
