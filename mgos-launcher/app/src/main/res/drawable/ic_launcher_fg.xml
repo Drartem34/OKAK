@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp" android:height="108dp"
+    android:viewportWidth="108" android:viewportHeight="108">
+    <path android:fillColor="#FFD9A6FF" android:pathData="M26.00,35.40h5.00v5.00h-5.00zM31.60,35.40h5.00v5.00h-5.00zM37.20,35.40h5.00v5.00h-5.00zM42.80,35.40h5.00v5.00h-5.00zM48.40,35.40h5.00v5.00h-5.00zM59.60,35.40h5.00v5.00h-5.00zM65.20,35.40h5.00v5.00h-5.00zM70.80,35.40h5.00v5.00h-5.00zM76.40,35.40h5.00v5.00h-5.00z" />
+    <path android:fillColor="#FFC27BF0" android:pathData="M26.00,41.00h5.00v5.00h-5.00zM37.20,41.00h5.00v5.00h-5.00zM48.40,41.00h5.00v5.00h-5.00zM59.60,41.00h5.00v5.00h-5.00zM76.40,41.00h5.00v5.00h-5.00z" />
+    <path android:fillColor="#FFAE57E3" android:pathData="M26.00,46.60h5.00v5.00h-5.00zM37.20,46.60h5.00v5.00h-5.00zM48.40,46.60h5.00v5.00h-5.00zM59.60,46.60h5.00v5.00h-5.00zM76.40,46.60h5.00v5.00h-5.00z" />
+    <path android:fillColor="#FF9C3AD6" android:pathData="M26.00,52.20h5.00v5.00h-5.00zM37.20,52.20h5.00v5.00h-5.00zM48.40,52.20h5.00v5.00h-5.00zM59.60,52.20h5.00v5.00h-5.00zM76.40,52.20h5.00v5.00h-5.00z" />
+    <path android:fillColor="#FF8A2BC4" android:pathData="M26.00,57.80h5.00v5.00h-5.00zM37.20,57.80h5.00v5.00h-5.00zM48.40,57.80h5.00v5.00h-5.00zM59.60,57.80h5.00v5.00h-5.00zM65.20,57.80h5.00v5.00h-5.00zM70.80,57.80h5.00v5.00h-5.00zM76.40,57.80h5.00v5.00h-5.00z" />
+    <path android:fillColor="#FF7A22B0" android:pathData="M76.40,63.40h5.00v5.00h-5.00z" />
+    <path android:fillColor="#FF6A1C9C" android:pathData="M59.60,69.00h5.00v5.00h-5.00zM65.20,69.00h5.00v5.00h-5.00zM70.80,69.00h5.00v5.00h-5.00zM76.40,69.00h5.00v5.00h-5.00z" />
+    <path android:fillColor="#669C3AD6" android:pathData="M20.40,77.96h2.50v2.50h-2.50zM31.60,80.76h2.50v2.50h-2.50zM42.80,77.96h2.50v2.50h-2.50zM54.00,75.16h2.50v2.50h-2.50zM65.20,80.76h2.50v2.50h-2.50zM76.40,77.96h2.50v2.50h-2.50z" />
+    <path android:fillColor="#33FFFFFF" android:pathData="M26.00,80.76h2.50v2.50h-2.50zM37.20,77.96h2.50v2.50h-2.50zM48.40,75.16h2.50v2.50h-2.50zM59.60,77.96h2.50v2.50h-2.50zM70.80,80.76h2.50v2.50h-2.50zM82.00,77.96h2.50v2.50h-2.50z" />
+</vector>
