@@ -80,12 +80,12 @@ class ControlCenter(ctx: Context) : View(ctx) {
 
     override fun onAttachedToWindow() {
         super.onAttachedToWindow()
-        Sys.onChange(inv); Media.onChange(inv); NotifListener.onChange(inv); Mg.onLook(inv)
+        Sys.onChange(inv); Media.onChange(inv); NotifListener.onChange(inv); Mg.onLook(inv); Share.onChange(inv)
     }
 
     override fun onDetachedFromWindow() {
         super.onDetachedFromWindow()
-        Sys.offChange(inv); Media.offChange(inv); NotifListener.offChange(inv); Mg.offLook(inv)
+        Sys.offChange(inv); Media.offChange(inv); NotifListener.offChange(inv); Mg.offLook(inv); Share.offChange(inv)
     }
 
     private val inv: () -> Unit = { if (visibility == VISIBLE) invalidate() }
@@ -96,6 +96,8 @@ class ControlCenter(ctx: Context) : View(ctx) {
     private val artPaint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
 
     private fun players() = if (NotifListener.granted(context)) Media.players.filter { it.hasContent }.take(2) else emptyList()
+
+    private val decel = DecelerateInterpolator(1.4f)
 
     override fun onDraw(c: Canvas) {
         val p = progress
@@ -108,13 +110,13 @@ class ControlCenter(ctx: Context) : View(ctx) {
         val top = insetTop + Mg.dp(44f)
         val pl = players()
         contentH = pad + Mg.dp(64f) + gap + Mg.dp(168f) + gap + Mg.dp(58f) + gap + Mg.dp(104f) + gap +
-            pl.size * (Mg.dp(78f) + gap) + Mg.dp(88f) + pad
+            pl.size * (Mg.dp(78f) + gap) + Mg.dp(64f) + gap + Mg.dp(88f) + pad
         val avail = height - top - insetBottom - Mg.dp(8f)
         val ph = min(contentH, avail)
         sy = sy.coerceIn(0f, max(0f, contentH - ph))
         panel.set(left, top, left + w, top + ph)
 
-        val e = DecelerateInterpolator(1.4f).getInterpolation(p)
+        val e = decel.getInterpolation(p)
         c.save()
         val sc = 0.92f + 0.08f * e
         c.scale(sc, sc, panel.right - Mg.dp(30f), panel.top - Mg.dp(20f))
@@ -264,6 +266,16 @@ class ControlCenter(ctx: Context) : View(ctx) {
             }
             y = mb.bottom + gap
         }
+
+        // ---- Mg Share ----
+        val shb = RectF(l, y, r, y + Mg.dp(64f))
+        block(c, shb); hit("share", shb)
+        val tr = Share.transfer
+        circleIcon(c, shb.left + Mg.dp(30f), shb.centerY(), if (tr == null) "share" else if (tr.up) "up" else "down", Share.anyOnline || tr != null)
+        Px.label(c, "Mg Share", shb.left + Mg.dp(58f), shb.top + Mg.dp(28f), 14f, Mg.fg(0.95f), 0, 0f, Mg.sansBold, shb.width() - Mg.dp(90f))
+        Px.label(c, Share.summary(), shb.left + Mg.dp(58f), shb.top + Mg.dp(46f), 11.5f, Mg.fg(0.6f), 0, 0f, Mg.sans, shb.width() - Mg.dp(90f))
+        Px.icon(c, "chev", shb.right - Mg.dp(18f), shb.centerY(), Mg.dp(1.6f), Mg.fg(0.6f))
+        y = shb.bottom + gap
 
         // ---- швидкі кнопки ----
         val q = arrayOf(

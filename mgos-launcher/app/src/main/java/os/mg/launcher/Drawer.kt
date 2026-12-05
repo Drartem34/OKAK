@@ -99,9 +99,15 @@ class Drawer(ctx: Context, private val host: Host) : FrameLayout(ctx) {
         grid.measure(MeasureSpec.makeMeasureSpec(w, MeasureSpec.EXACTLY), MeasureSpec.makeMeasureSpec(max(0, h - insetTop - Mg.dp(118).toInt()), MeasureSpec.EXACTLY))
     }
 
+    // шапка анімується щокадру — прямокутники заготовлені, щоб не смітити в пам'ять
+    private val bgR = RectF()
+    private val hdrR = RectF()
+    private val handleR = RectF()
+
     override fun onDraw(c: Canvas) {
         val w = width.toFloat()
-        val r = RectF(0f, 0f, w, height + Mg.dp(40f))
+        val r = bgR
+        r.set(0f, 0f, w, height + Mg.dp(40f))
         Px.round(c, r, Mg.dp(28f), Mg.cardBg(if (android.os.Build.VERSION.SDK_INT >= 31) 0.94f else 0.985f), Mg.cardBorder())
         // піксельна шапка
         waves.syncAccent()
@@ -110,7 +116,8 @@ class Drawer(ctx: Context, private val host: Host) : FrameLayout(ctx) {
         waves.t = Ticker.t
         waves.fadeFrom = 0.35
         c.save()
-        c.clipPath(Px.roundPath(RectF(0f, 0f, w, insetTop + headerH + Mg.dp(30f)), Mg.dp(28f)))
+        hdrR.set(0f, 0f, w, insetTop + headerH + Mg.dp(30f))
+        c.clipPath(Px.roundPath(hdrR, Mg.dp(28f)))
         waves.draw(c, w.roundToInt(), (insetTop + headerH + Mg.dp(30f)).roundToInt())
         c.restore()
         val ty = insetTop + Mg.dp(38f)
@@ -122,7 +129,8 @@ class Drawer(ctx: Context, private val host: Host) : FrameLayout(ctx) {
         Px.round(c, searchR, Mg.dp(14f), Mg.ink(0.07f), Mg.ink(0.08f))
         Px.icon(c, "search", searchR.left + Mg.dp(20f), searchR.centerY(), Mg.dp(1.7f), Mg.accentPx(0.5, 0.64))
         // «ручка» зверху
-        Px.round(c, RectF(w / 2 - Mg.dp(18f), Mg.dp(8f) + insetTop * 0f, w / 2 + Mg.dp(18f), Mg.dp(12f)), Mg.dp(2f), Mg.ink(0.25f))
+        handleR.set(w / 2 - Mg.dp(18f), Mg.dp(8f), w / 2 + Mg.dp(18f), Mg.dp(12f))
+        Px.round(c, handleR, Mg.dp(2f), Mg.ink(0.25f))
     }
 
     override fun onAttachedToWindow() { super.onAttachedToWindow(); Ticker.add(this) }
@@ -194,11 +202,13 @@ class Drawer(ctx: Context, private val host: Host) : FrameLayout(ctx) {
         private fun iconCx(i: Int): Float = Mg.dp(6f) + (i % cols) * cellW + cellW / 2
         private fun iconSize() = min(Mg.dp(54f), cellW * 0.6f)
 
+        private val tmpR = RectF()
+
         override fun onDraw(c: Canvas) {
             if (scroller.computeScrollOffset()) { sy = scroller.currY.toFloat(); postInvalidateOnAnimation() }
             cellW = (width - Mg.dp(12f)) / cols.toFloat()
             val size = iconSize()
-            val r = RectF()
+            val r = tmpR
             var ai = 0
             // сітка не залазить на шапку й поле пошуку
             c.clipRect(0f, 0f, width.toFloat(), height.toFloat())

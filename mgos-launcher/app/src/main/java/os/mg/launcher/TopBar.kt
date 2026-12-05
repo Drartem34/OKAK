@@ -27,6 +27,7 @@ class TopBar(ctx: Context) : View(ctx) {
     var onClock: () -> Unit = {}
     var onRight: () -> Unit = {}
     var onRightLong: () -> Unit = {}
+    var onShare: () -> Unit = {}
 
     val bubble = RectF()
     private val dotsR = RectF()
@@ -66,12 +67,18 @@ class TopBar(ctx: Context) : View(ctx) {
         items += "vol" to (Mg.dp(9f) * 2 + Mg.dp(13.5f) + Mg.dp(5f) + Px.measure("${Sys.volume}%", 11.5f))
         items += "net" to (Mg.dp(9f) * 2 + Mg.dp(13.5f))
         if (Media.current?.playing == true) items += "music" to (Mg.dp(9f) * 2 + Mg.dp(11f))
+        // Mg Share: іде передача — плашка зі стрілкою й відсотками справа (важливіша за решту, поки триває)
+        Share.transfer?.let { tr ->
+            val s = if (tr.pct >= 0) "${tr.pct}%" else "…"
+            items.add(0, "share" to (Mg.dp(9f) * 2 + Mg.dp(7.5f) + Mg.dp(5f) + Px.measure(s, 11.5f)))
+        }
         val limit = bubble.right + Mg.dp(6f)
         // вузький екран: Wi-Fi переїжджає в плашку гучності, щоб не зникати зовсім
-        if (w - pad - items.take(3).sumOf { (it.second + Mg.dp(6f)).toDouble() } + Mg.dp(6f) < limit) {
-            val vol = items[1]
-            items[1] = "netvol" to (vol.second + Mg.dp(13.5f) + Mg.dp(6f))
-            items.removeAt(2)
+        val vi = items.indexOfFirst { it.first == "vol" }
+        if (w - pad - items.take(vi + 2).sumOf { (it.second + Mg.dp(6f)).toDouble() } + Mg.dp(6f) < limit) {
+            val vol = items[vi]
+            items[vi] = "netvol" to (vol.second + Mg.dp(13.5f) + Mg.dp(6f))
+            items.removeAt(vi + 1)
         }
         var x = w - pad
         for ((name, pw) in items) {
@@ -95,12 +102,12 @@ class TopBar(ctx: Context) : View(ctx) {
 
     override fun onAttachedToWindow() {
         super.onAttachedToWindow()
-        Sys.onChange(inv); Media.onChange(inv); Mg.onLook(inv)
+        Sys.onChange(inv); Media.onChange(inv); Mg.onLook(inv); Share.onChange(inv)
     }
 
     override fun onDetachedFromWindow() {
         super.onDetachedFromWindow()
-        Sys.offChange(inv); Media.offChange(inv); Mg.offLook(inv)
+        Sys.offChange(inv); Media.offChange(inv); Mg.offLook(inv); Share.offChange(inv)
     }
 
     private val inv: () -> Unit = { invalidate() }
@@ -145,6 +152,11 @@ class TopBar(ctx: Context) : View(ctx) {
                 }
                 "net" -> netIcon(c, r.centerX(), r.centerY(), fg)
                 "music" -> Px.icon(c, "note", r.centerX(), r.centerY(), Mg.dp(1.5f), Mg.accentPx(0.5, 0.62))
+                "share" -> Share.transfer?.let { tr ->
+                    val ac = Mg.accentPx(0.5, if (Mg.light) 0.42 else 0.66)
+                    Px.icon(c, if (tr.up) "up" else "down", icx + Mg.dp(3.75f), r.centerY(), Mg.dp(1.5f), ac)
+                    Px.label(c, if (tr.pct >= 0) "${tr.pct}%" else "…", icx + Mg.dp(12.5f), r.centerY() + Mg.sp(4f), 11.5f, ac)
+                }
             }
         }
     }
@@ -200,6 +212,7 @@ class TopBar(ctx: Context) : View(ctx) {
                             onPage(best)
                         }
                         "clock" -> onClock()
+                        "share" -> onShare()
                         else -> onRight()
                     }
                 }

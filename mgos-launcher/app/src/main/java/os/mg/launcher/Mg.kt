@@ -40,6 +40,7 @@ object Mg {
         mono = app.resources.getFont(R.font.jbm_extrabold)
         monoBold = app.resources.getFont(R.font.jbm_bold)
         Prefs.init(app)
+        Perf.init(app)
         light = Prefs.theme == "light"
         Accent.loadStored()
     }
@@ -175,15 +176,25 @@ object Ticker : Choreographer.FrameCallback {
     var paused = false
         set(v) { field = v; kick() }
 
-    val fps: Int get() = when (Prefs.effects) { 0 -> 4; 1 -> 24; else -> 60 }
+    /** Кадри/с анімацій: Економ — 4; на слабкому залізі Баланс/Макс нижчі; енергозбереження → як Економ */
+    val fps: Int get() = if (Sys.saver) 4 else when (Prefs.effects) {
+        0 -> 4
+        1 -> if (Perf.weak) 15 else 24
+        else -> if (Perf.weak) 30 else 60
+    }
+
+    /** Вид, повністю закритий іншим (напр. блок годинника під шухлядою) — його анімації стоять */
+    var covered: View? = null
 
     fun add(v: View) { if (views.add(v)) kick() }
     fun remove(v: View) { views.remove(v) }
 
-    private fun kick() {
+    private fun kick(delayMs: Long = 0) {
         if (!posted && !paused && views.isNotEmpty()) {
             posted = true
-            Choreographer.getInstance().postFrameCallback(this)
+            // при 4–15 кадрах/с не прокидаємось на кожен vsync (60–120 разів/с), а чекаємо до наступного кадру
+            if (delayMs > 8) Choreographer.getInstance().postFrameCallbackDelayed(this, delayMs)
+            else Choreographer.getInstance().postFrameCallback(this)
         }
     }
 
@@ -191,10 +202,12 @@ object Ticker : Choreographer.FrameCallback {
         posted = false
         if (paused || views.isEmpty()) return
         val now = frameTimeNanos / 1_000_000
-        if (now - lastFrame >= 1000 / fps - 4) {
+        val period = 1000L / fps
+        if (now - lastFrame >= period - 4) {
             lastFrame = now
-            for (v in views.toList()) if (v.isShown) v.invalidate()
+            // невидимі (сховані, прозорі, під шухлядою застосунків) не перемальовуємо
+            for (v in views.toList()) if (v.isShown && v.alpha > 0.01f && v !== covered) v.invalidate()
         }
-        kick()
+        kick(lastFrame + period - 4 - now - 8)
     }
 }

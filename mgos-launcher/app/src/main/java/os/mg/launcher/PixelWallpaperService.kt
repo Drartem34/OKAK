@@ -29,6 +29,8 @@ class PixelWallpaperService : WallpaperService() {
         private val shade = Paint()
         private val t0 = SystemClock.uptimeMillis()
         private val frame = Runnable { draw() }
+        private var saver = false
+        private var saverAt = 0L
 
         override fun onCreate(surfaceHolder: SurfaceHolder?) {
             super.onCreate(surfaceHolder)
@@ -93,8 +95,14 @@ class PixelWallpaperService : WallpaperService() {
             } finally {
                 surfaceHolder.unlockCanvasAndPost(c)
             }
-            val saver = getSystemService(PowerManager::class.java).isPowerSaveMode
-            val fps = if (saver || Prefs.effects == 0) 4 else if (Prefs.effects == 1) 20 else 40
+            // енергозбереження перевіряємо раз на 5 с (це запит до системи), а не кожен кадр
+            val now = SystemClock.uptimeMillis()
+            if (now - saverAt > 5000) { saverAt = now; saver = getSystemService(PowerManager::class.java).isPowerSaveMode }
+            val fps = when {
+                saver || Prefs.effects == 0 -> 4
+                Prefs.effects == 1 -> if (Perf.weak) 12 else 20
+                else -> if (Perf.weak) 24 else 40
+            }
             h.postDelayed(frame, 1000L / fps)
         }
     }

@@ -82,7 +82,7 @@ object Apps {
             for (user in la.profiles) {
                 val acts = try { la.getActivityList(null, user) } catch (_: Exception) { emptyList() }
                 for (a in acts) {
-                    if (a.componentName.packageName == ctx.packageName) continue
+                    if (a.componentName.className == LauncherActivity::class.java.name) continue   // Mg Share лишається
                     out += App(keyOf(a.componentName, user), a.label?.toString()?.trim() ?: a.componentName.packageName, a.componentName, user, a)
                 }
             }
@@ -96,7 +96,8 @@ object Apps {
     }
 
     // ---------------- іконки ----------------
-    private val icons = object : LruCache<String, Bitmap>(24 * 1024 * 1024) {
+    // на слабкому телефоні купа застосунку мала — кеш іконок не більше її шостої частини
+    private val icons = object : LruCache<String, Bitmap>(Perf.iconCache) {
         override fun sizeOf(key: String, value: Bitmap) = value.byteCount
     }
     private val loading = HashSet<String>()

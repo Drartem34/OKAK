@@ -10,8 +10,8 @@ android {
         applicationId = "os.mg.launcher"
         minSdk = 29
         targetSdk = 35
-        versionCode = 2
-        versionName = "1.1"
+        versionCode = 3
+        versionName = "1.2"
     }
     buildTypes {
         release {
@@ -28,5 +28,7 @@ android {
     kotlinOptions { jvmTarget = "17" }
 }
 
-// Без androidx: лише фреймворк Android — менший APK і нуль залежностей
-dependencies {}
+// Інтерфейс — лише фреймворк Android; єдина залежність — сканер QR для з'єднання Mg Share з ПК
+dependencies {
+    implementation("com.journeyapps:zxing-android-embedded:4.3.0")   // тягне лише com.google.zxing:core, без androidx
+}

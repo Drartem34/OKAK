@@ -44,6 +44,8 @@ object Sys {
     var ram = 0; private set
     var storage = 0; private set
     var torch = false; private set
+    /** Енергозбереження системи — анімації тоді як в «Економ» */
+    var saver = false; private set
 
     private var started = false
     private lateinit var app: Context
@@ -63,6 +65,12 @@ object Sys {
                 fire()
             }
         }, IntentFilter(Intent.ACTION_BATTERY_CHANGED))
+
+        val pm = app.getSystemService(PowerManager::class.java)
+        saver = pm.isPowerSaveMode
+        app.registerReceiver(object : BroadcastReceiver() {
+            override fun onReceive(c: Context, i: Intent) { saver = pm.isPowerSaveMode; memo.clear(); fire() }
+        }, IntentFilter(PowerManager.ACTION_POWER_SAVE_MODE_CHANGED))
 
         val cm = app.getSystemService(ConnectivityManager::class.java)
         cm.registerDefaultNetworkCallback(object : ConnectivityManager.NetworkCallback() {
@@ -102,6 +110,7 @@ object Sys {
     /** Гучність, RAM і пам'ять — опитуємо (дешево), коли екран видно */
     fun poll() {
         if (!started) return
+        memo.clear()
         val am = app.getSystemService(AudioManager::class.java)
         val max = am.getStreamMaxVolume(AudioManager.STREAM_MUSIC).coerceAtLeast(1)
         val v = am.getStreamVolume(AudioManager.STREAM_MUSIC)
@@ -128,11 +137,20 @@ object Sys {
         poll()
     }
 
-    fun canWriteSettings(ctx: Context) = Settings.System.canWrite(ctx)
+    // Центр керування малює кожен кадр анімації — системні запити (IPC до system_server) кешуємо на секунду
+    private val memo = HashMap<String, Pair<Long, Any>>()
+    @Suppress("UNCHECKED_CAST")
+    private inline fun <T : Any> cached(k: String, f: () -> T): T {
+        val now = SystemClock.uptimeMillis()
+        memo[k]?.let { if (now - it.first < 1000) return it.second as T }
+        return f().also { memo[k] = now to it }
+    }
 
-    fun brightness(ctx: Context): Int {
+    fun canWriteSettings(ctx: Context) = cached("write") { Settings.System.canWrite(ctx) }
+
+    fun brightness(ctx: Context): Int = cached("bri") {
         val v = try { Settings.System.getInt(ctx.contentResolver, Settings.System.SCREEN_BRIGHTNESS) } catch (_: Exception) { 128 }
-        return (v * 100 / 255).coerceIn(0, 100)
+        (v * 100 / 255).coerceIn(0, 100)
     }
 
     fun setBrightness(ctx: Context, pct: Int) {
@@ -141,6 +159,7 @@ object Sys {
             Settings.System.putInt(ctx.contentResolver, Settings.System.SCREEN_BRIGHTNESS_MODE, Settings.System.SCREEN_BRIGHTNESS_MODE_MANUAL)
             Settings.System.putInt(ctx.contentResolver, Settings.System.SCREEN_BRIGHTNESS, (pct.coerceIn(1, 100) * 255 / 100))
         } catch (_: Exception) {}
+        memo.remove("bri")
     }
 
     fun toggleTorch(): Boolean {
@@ -149,13 +168,12 @@ object Sys {
     }
 
     @SuppressLint("MissingPermission")
-    fun bluetoothOn(ctx: Context): Boolean = try {
-        ctx.getSystemService(BluetoothManager::class.java)?.adapter?.isEnabled == true
-    } catch (_: Exception) { false }
+    fun bluetoothOn(ctx: Context): Boolean = cached("bt") {
+        try { ctx.getSystemService(BluetoothManager::class.java)?.adapter?.isEnabled == true } catch (_: Exception) { false }
+    }
 
-    fun dndOn(ctx: Context): Boolean {
-        val nm = ctx.getSystemService(NotificationManager::class.java)
-        return nm.currentInterruptionFilter > NotificationManager.INTERRUPTION_FILTER_ALL
+    fun dndOn(ctx: Context): Boolean = cached("dnd") {
+        ctx.getSystemService(NotificationManager::class.java).currentInterruptionFilter > NotificationManager.INTERRUPTION_FILTER_ALL
     }
 
     /** true — перемкнули, false — треба дати доступ */
@@ -163,10 +181,11 @@ object Sys {
         val nm = ctx.getSystemService(NotificationManager::class.java)
         if (!nm.isNotificationPolicyAccessGranted) return false
         nm.setInterruptionFilter(if (dndOn(ctx)) NotificationManager.INTERRUPTION_FILTER_ALL else NotificationManager.INTERRUPTION_FILTER_PRIORITY)
+        memo.remove("dnd")
         return true
     }
 
-    fun powerSave(ctx: Context) = ctx.getSystemService(PowerManager::class.java).isPowerSaveMode
+    fun powerSave(ctx: Context) = if (started) saver else ctx.getSystemService(PowerManager::class.java).isPowerSaveMode
 
     /** Відкрити шторку сповіщень (як свайп униз у звичайних лаунчерах) */
     @SuppressLint("WrongConstant")

@@ -1,6 +1,9 @@
 <?xml version="1.0" encoding="utf-8"?>
-<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:tools="http://schemas.android.com/tools">
 
+    <!-- Mg Share: обмін файлами зі своїм ПК у локальній мережі -->
+    <uses-permission android:name="android.permission.INTERNET" />
     <!-- Розгорнути шторку сповіщень свайпом униз (як у звичайних лаунчерах) -->
     <uses-permission android:name="android.permission.EXPAND_STATUS_BAR" />
     <!-- Сповіщення фокус-таймера -->
@@ -40,6 +43,7 @@
         android:roundIcon="@mipmap/ic_launcher"
         android:allowBackup="true"
         android:supportsRtl="false"
+        android:usesCleartextTraffic="true"
         android:theme="@style/Mg.Home">
 
         <activity
@@ -76,6 +80,52 @@
                 <category android:name="android.intent.category.DEFAULT" />
             </intent-filter>
         </activity>
+
+        <!-- Вбудований Mg Share: іконка в списку застосунків, «Поділитися» і плитка в шторці -->
+        <activity
+            android:name=".ShareActivity"
+            android:exported="true"
+            android:label="Mg Share"
+            android:icon="@mipmap/ic_share"
+            android:roundIcon="@mipmap/ic_share"
+            android:theme="@style/Mg.Share"
+            android:launchMode="singleTask"
+            android:taskAffinity="os.mg.launcher.share"
+            android:excludeFromRecents="true"
+            android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|uiMode|keyboardHidden">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+            <intent-filter>
+                <action android:name="android.intent.action.SEND" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:mimeType="*/*" />
+            </intent-filter>
+            <intent-filter>
+                <action android:name="android.intent.action.SEND_MULTIPLE" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:mimeType="*/*" />
+            </intent-filter>
+        </activity>
+
+        <service
+            android:name=".ShareTile"
+            android:exported="true"
+            android:icon="@drawable/ic_share_tile"
+            android:label="Mg Share"
+            android:permission="android.permission.BIND_QUICK_SETTINGS_TILE">
+            <intent-filter>
+                <action android:name="android.service.quicksettings.action.QS_TILE" />
+            </intent-filter>
+            <meta-data android:name="android.service.quicksettings.ACTIVE_TILE" android:value="false" />
+        </service>
+
+        <!-- Сканер QR (zxing): дозволяємо портрет -->
+        <activity
+            android:name="com.journeyapps.barcodescanner.CaptureActivity"
+            android:screenOrientation="fullSensor"
+            tools:replace="screenOrientation" />
 
         <service
             android:name=".NotifListener"

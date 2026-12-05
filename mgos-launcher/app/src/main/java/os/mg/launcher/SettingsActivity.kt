@@ -94,9 +94,18 @@ class SettingsActivity : Activity() {
         row("Монітор у доку", "Номер сторінки, RAM і зайнята пам'ять", { if (Prefs.dockStats) "ТАК" else "НІ" }) { Prefs.dockStats = !Prefs.dockStats }
 
         section("ЕФЕКТИ")
-        row("Анімації", "Економ — 4 кадри/с без блюру, Баланс — 24, Макс — 60", {
+        row("Анімації", if (Perf.weak) "Слабкий телефон: Економ — 4 кадри/с, Баланс — 15 без блюру, Макс — 30"
+            else "Економ — 4 кадри/с без блюру, Баланс — 24, Макс — 60. В енергозбереженні — як Економ", {
             when (Prefs.effects) { 0 -> "ЕКОНОМ"; 1 -> "БАЛАНС"; else -> "МАКС" }
         }) { Prefs.effects = (Prefs.effects + 1) % 3 }
+
+        section("MG SHARE")
+        row("Пристрої", "Свої ПК: надіслати файл, з'єднати новий через QR", {
+            Share.init(this); if (Share.devices.isEmpty()) "ДОДАТИ" else Share.devices.size.toString()
+        }) { startActivity(Intent(this, ShareActivity::class.java)) }
+        row("Приймати на головному", "Поки відкритий головний екран, ПК бачить телефон і може слати файли й посилання", {
+            if (Prefs.shareHome) "ТАК" else "НІ"
+        }) { Prefs.shareHome = !Prefs.shareHome }
 
         section("ЖИВІ ШПАЛЕРИ")
         row("Встановити mgOS Pixel", "Піксельні хвилі на весь екран у кольорі акценту", { "→" }) {
@@ -151,6 +160,7 @@ class SettingsActivity : Activity() {
     override fun onResume() {
         super.onResume()
         Ticker.paused = false
+        NotifListener.recheck()
         for (r in rows) r.invalidate()
     }
 

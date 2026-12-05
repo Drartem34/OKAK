@@ -60,6 +60,7 @@ class LauncherActivity : Activity(), Host {
         Mg.init(this)
         Apps.init(this)
         Sys.start(this)
+        Share.init(this)
 
         root = FrameLayout(this).apply { clipChildren = false }
         home = FrameLayout(this)
@@ -175,6 +176,7 @@ class LauncherActivity : Activity(), Host {
     private fun wire() {
         topBar.onClock = { menu.dismiss(); card.toggle(); if (!card.popover) Prefs.cardOpen = card.open }
         topBar.onRight = { openCC() }
+        topBar.onShare = { openShare() }
         topBar.onRightLong = { Sys.expandQuickSettings(this) }
         topBar.onPage = { grid.goTo(it) }
 
@@ -305,13 +307,18 @@ class LauncherActivity : Activity(), Host {
         home.scaleX = s; home.scaleY = s
         card.alpha = 1f - drawerP
         card.scaleX = s; card.scaleY = s
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && Prefs.effects > 0) {
-            val r = (drawerP * 24).roundToInt()
+        // блюр під шухлядою — лише там, де GPU тягне (на слабкому залізі тільки в «Макс»)
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            val r = if (Perf.blur) (drawerP * 24).roundToInt() else 0
             if (r != lastBlur) {
                 lastBlur = r
                 home.setRenderEffect(if (r > 0) RenderEffect.createBlurEffect(r * Mg.density / 2, r * Mg.density / 2, Shader.TileMode.CLAMP) else null)
             }
         }
+        // під час руху шухляди головний екран — у GPU-шарі: прозорість і масштаб без перемальовування
+        val layer = if (drawerP > 0f && drawerP < 1f) View.LAYER_TYPE_HARDWARE else View.LAYER_TYPE_NONE
+        if (home.layerType != layer) home.setLayerType(layer, null)
+        Ticker.covered = if (drawerP > 0f) card else null
     }
 
     private fun setDrawer(open: Boolean, animate: Boolean = true) {
@@ -352,6 +359,7 @@ class LauncherActivity : Activity(), Host {
             a == "wall" -> { cc.close(); pickWallpaper() }
             a == "mgos" -> { cc.close(); openSettings() }
             a == "system" -> { cc.close(); trySettings(Settings.ACTION_SETTINGS) }
+            a == "share" -> openShare()
             a.startsWith("media:") -> {
                 val parts = a.split(':')
                 val list = Media.players.filter { it.hasContent }
@@ -366,7 +374,17 @@ class LauncherActivity : Activity(), Host {
         }
     }
 
-    private fun effName() = when (Prefs.effects) { 0 -> "Ефекти: економ (4 кадри/с)"; 1 -> "Ефекти: баланс (24 кадри/с)"; else -> "Ефекти: максимум" }
+    /** Вікно Mg Share (окреме прозоре вікно поверх головного) */
+    fun openShare() {
+        cc.close()
+        try { startActivity(Intent(this, ShareActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) } catch (_: Exception) {}
+    }
+
+    private fun effName() = when (Prefs.effects) {
+        0 -> "Ефекти: економ (4 кадри/с)"
+        1 -> "Ефекти: баланс (${Ticker.fps} кадри/с)"
+        else -> "Ефекти: максимум (${Ticker.fps} кадрів/с)"
+    }
 
     // ---------------- дії ----------------
     private fun panel(action: String) {
@@ -517,9 +535,14 @@ class LauncherActivity : Activity(), Host {
         }
     }
 
+    private var shareHeld = false
+
     override fun onResume() {
         super.onResume()
         Ticker.paused = false
+        // Mg Share: поки головний екран на екрані — ПК бачить телефон (якщо є свої пристрої й увімкнено в налаштуваннях)
+        if (Prefs.shareHome && Share.devices.isNotEmpty() && !shareHeld) { shareHeld = true; Share.acquire() }
+        NotifListener.recheck()
         Sys.poll()
         Media.refresh(this)
         Accent.refresh(this)
@@ -542,6 +565,7 @@ class LauncherActivity : Activity(), Host {
 
     override fun onPause() {
         super.onPause()
+        if (shareHeld) { shareHeld = false; Share.release() }
         Ticker.paused = true
         ui.removeCallbacks(tick)
         menu.dismiss()

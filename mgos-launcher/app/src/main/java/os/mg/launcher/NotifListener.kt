@@ -68,10 +68,21 @@ class NotifListener : NotificationListenerService() {
 
         fun component(ctx: Context) = ComponentName(ctx, NotifListener::class.java)
 
+        private var gAt = 0L
+        private var gVal = false
+
+        /** Читання Settings.Secure — IPC; блок годинника питає це на кожен кадр, тож кешуємо на 2 с */
         fun granted(ctx: Context): Boolean {
-            val s = Settings.Secure.getString(ctx.contentResolver, "enabled_notification_listeners") ?: return false
+            val now = android.os.SystemClock.uptimeMillis()
+            if (gAt != 0L && now - gAt < 2000) return gVal
+            val s = Settings.Secure.getString(ctx.contentResolver, "enabled_notification_listeners")
             val me = component(ctx)
-            return s.split(':').any { ComponentName.unflattenFromString(it) == me }
+            gVal = s != null && s.split(':').any { ComponentName.unflattenFromString(it) == me }
+            gAt = now
+            return gVal
         }
+
+        /** Після повернення з налаштувань доступу — перечитати одразу */
+        fun recheck() { gAt = 0L }
     }
 }

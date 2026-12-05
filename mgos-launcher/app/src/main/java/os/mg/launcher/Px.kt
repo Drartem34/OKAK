@@ -6,6 +6,7 @@ import android.graphics.Path
 import android.graphics.RectF
 import android.text.TextPaint
 import android.text.TextUtils
+import kotlin.math.ceil
 import kotlin.math.exp
 import kotlin.math.max
 import kotlin.math.min
@@ -160,6 +161,11 @@ object Px {
         put("globe", arrayOf(".###.", "#.#.#", "#####", "#.#.#", ".###."))
         put("calc", arrayOf("#####", "#...#", "#####", "#.#.#", "#####", "#.#.#", "#####"))
         put("shortcut", arrayOf("..###", "...##", "..#.#", ".#...", "#...."))
+        put("laptop", arrayOf(".#######.", ".#.....#.", ".#.....#.", ".#.....#.", ".#######.", "#########"))
+        put("share", arrayOf(".#...#.", "###..#.", ".#...#.", ".#...#.", ".#...#.", ".#..###", ".#...#."))
+        put("qr", arrayOf("###.###", "#.#.#.#", "###.###", ".......", "###.#.#", "#.#..#.", "###.#.#"))
+        put("up", arrayOf("..#..", ".###.", "#.#.#", "..#..", "..#..", "..#.."))
+        put("down", arrayOf("..#..", "..#..", "..#..", "#.#.#", ".###.", "..#.."))
     }
 
     fun iconSize(name: String): Pair<Int, Int> { val a = ICONS[name] ?: return 0 to 0; return a[0].length to a.size }
@@ -213,16 +219,34 @@ object Px {
     /**
      * Кнопка з «пікселів»: нейтральна (білий з малою прозорістю) або акцентна з Байєр-дизером.
      * round — «радіус» піксельних кутів (1 — квадрат, 4 — майже коло, як морф кнопки Play).
+     * cache=false — для інших вікон (Mg Share): коли вікно закривається, система звільняє й ті RenderNode,
+     * що в ньому малювались, а спільні з головним екраном кнопки там би зникли до наступного перемальовування.
      */
     fun button(c: Canvas, r: RectF, kind: Int, pressed: Boolean, round: Double = 1.0, t: Double = Ticker.t,
-               cellDp: Float = 2.5f, glow: Boolean = pressed) {
+               cellDp: Float = 2.5f, glow: Boolean = pressed, cache: Boolean = true) {
         val cell = max(2f, Mg.dp(cellDp).roundToInt().toFloat())
-        val gap = max(1f, (cell / 3f).roundToInt().toFloat())
         val cols = (r.width() / cell).toInt()
         val rows = (r.height() / cell).toInt()
         if (cols < 4 || rows < 3) return
         val ox = r.left + (r.width() - cols * cell) / 2f
         val oy = r.top + (r.height() - rows * cell) / 2f
+        if (!glow && cache) {
+            // без «відблиску» кнопка статична — малюємо раз і далі повторюємо готовий RenderNode
+            val ri = ceil(round).toInt()     // клітинка зрізається, якщо cx+cy < round: для цілих це те саме, що < ceil(round)
+            val n = ButtonCache.get(c, ButtonCache.key(kind, pressed, ri, cols, rows, cell.toInt()), (cols * cell).toInt(), (rows * cell).toInt()) {
+                buttonCells(it, 0f, 0f, kind, pressed, ri.toDouble(), 0.0, cell, cols, rows, false)
+            }
+            if (n != null) {
+                c.save(); c.translate(ox, oy); c.drawRenderNode(n); c.restore()
+                return
+            }
+        }
+        buttonCells(c, ox, oy, kind, pressed, round, t, cell, cols, rows, glow)
+    }
+
+    private fun buttonCells(c: Canvas, ox: Float, oy: Float, kind: Int, pressed: Boolean, round: Double, t: Double,
+                            cell: Float, cols: Int, rows: Int, glow: Boolean) {
+        val gap = max(1f, (cell / 3f).roundToInt().toFloat())
         val sweep = Mg.floorMod(t * 28.0, cols + 24.0) - 12
         // на світлій картці білі щілини між пікселями «вимивають» кнопку — під кожен піксель кладемо темніший акцент
         val under = kind != NEUTRAL && Mg.light
